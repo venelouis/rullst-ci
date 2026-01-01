@@ -218,7 +218,7 @@ jobs:
       !cancelled() && (github.event_name != 'pull_request' || needs.scope.outputs.pr_draft != 'true') &&
       (github.event_name != 'workflow_dispatch' || (inputs.shard != 'packaged-distribution' && inputs.shard != 'vm-deployment' && inputs.shard != 'first-hour' && inputs.shard != 'starter-browsers' && inputs.shard != 'starter-footprint')) &&
       (github.event_name != 'push' || (github.ref != 'refs/heads/v13' && github.ref != 'refs/heads/main') || needs.scope.result != 'success' || needs.scope.outputs.runtime_required != 'false')
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.os == 'macos-latest' && 'macos-15-intel' || matrix.os }}
     # Generated CLI applications are real independent Cargo workspaces. Keep
     # them in isolated shards so their compile contracts run concurrently
     # instead of extending one Windows job towards two hours.
