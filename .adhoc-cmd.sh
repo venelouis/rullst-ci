@@ -1,0 +1,1 @@
+cargo test -p rullst-mail --all-features && for i in 1 2 3 4 5 6 7 8 9 10; do cargo test -p rullst-mail --all-features --lib smtp 2>&1 | grep "test result"; done && cargo clippy -p rullst-mail --all-features --all-targets -- -D warnings
