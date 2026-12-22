@@ -1,0 +1,1 @@
+cargo clippy -p rullst-nexus --all-features --all-targets -- -D warnings 2>&1 | tail -4; cargo test -p rullst-nexus --features rullst-orm/drivers-all --no-fail-fast 2>&1 | grep -E "FAILED|panicked|^error|test result: F" || echo no-failures
