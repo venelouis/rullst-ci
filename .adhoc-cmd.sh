@@ -1,0 +1,1 @@
+rustup toolchain install nightly-2026-08-21 --profile minimal >/dev/null 2>&1; python3 .github/public-api.py rullst-iot rullst-labs rullst-media rullst >/tmp/o 2>&1 || tail -30 /tmp/o; echo DIFFBEGIN; git diff -- .github/public-api; echo DIFFEND
