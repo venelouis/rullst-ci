@@ -1,0 +1,1 @@
+cargo test -p rullst-ai --all-features --lib guardrails 2>&1 | grep -E "test result|FAILED|panicked|^error"; cargo clippy -p rullst-ai --all-features --all-targets -- -D warnings 2>&1 | tail -3; bash .github/check-fuzz-locks.sh 2>&1 | grep -E "^error|cannot|Checking" | tail -3
