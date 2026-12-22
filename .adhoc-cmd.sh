@@ -1,0 +1,1 @@
+set +e; r=0; cargo test -p rullst-macros || r=1; cargo test -p rullst-core --all-features --no-fail-fast --test closed_stdout --test memoize_left_out_parts --test memoize_functions || r=1; cargo test -p rullst-core --test closed_stdout || r=1;  cargo test -p rullst-core --features drivers-all --test closed_stdout || r=1; exit $r
