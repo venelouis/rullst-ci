@@ -1,0 +1,1 @@
+cargo test -p rullst-core --lib --all-features security 2>&1 | tail -n 40; cargo clippy -p rullst-core --lib --tests --benches --all-features -- -D warnings 2>&1 | tail -n 40; cargo test --release -p rullst-core --lib --all-features scan_cost -- --nocapture 2>&1 | tail -n 30
