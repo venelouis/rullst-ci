@@ -1,0 +1,1 @@
+set +e; r=0; cargo fmt --all --check || r=1; cargo clippy --workspace --all-features --all-targets -- -D warnings || r=1; for f in strict-sqlite strict-postgres strict-mysql; do cargo clippy -p rullst-orm --features $f --all-targets -- -D warnings || r=1; done; exit $r
