@@ -1,0 +1,1 @@
+cargo clippy -p rullst-security --all-features --all-targets -- -D warnings 2>&1 | tail -20; cargo test -p rullst-security 2>&1 | grep "test result\|FAILED\|panicked"; cargo test -p rullst-core --lib security::telemetry 2>&1 | grep "test result\|FAILED\|panicked"
