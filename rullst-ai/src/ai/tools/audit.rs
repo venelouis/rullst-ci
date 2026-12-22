@@ -1,6 +1,7 @@
 use super::{ToolExecutionError, ToolRisk};
 use crate::ai::durable_audit::{
-    DurableAuditError, DurableAuditLog, DurableAuditRecord, DurableAuditSnapshot, Reservation,
+    DurableAuditError, DurableAuditLog, DurableAuditRecord, DurableAuditRepair,
+    DurableAuditSnapshot, Reservation, discard_torn_tail,
 };
 use serde::{Deserialize, Serialize};
 use std::{collections::VecDeque, path::PathBuf, sync::Mutex};
@@ -78,7 +79,9 @@ impl DurableAuditRecord for ToolAuditEvent {
 
 /// Bounded single-process durable tool audit trail.
 ///
-/// The file is synchronously appended and validated on restart. An
+/// An append returns only after the file was flushed (`sync_data`) through
+/// its record; appends that run at the same time share one flush. The file
+/// is validated on restart. An
 /// `Authorized` record keeps room for its outcome (one record, and as many
 /// bytes as the `Authorized` record), so a full quota refuses a call before
 /// its tool runs rather than after. It is not a
@@ -102,7 +105,32 @@ impl DurableToolAuditTrail {
         DurableAuditLog::try_open_with_max_bytes(path, max_bytes).map(|log| Self { log })
     }
 
+    /// Removes an append that a crash or power loss cut short, so that the
+    /// file opens again, and returns what it changed. Since 13.1.
+    ///
+    /// Call it before opening the file. While a trail has the file open it
+    /// fails with [`DurableAuditError::InUse`] and changes nothing. A trail
+    /// of 13.0 or 13.1.0-rc.1 does not take that lock (on Windows it is still
+    /// noticed), so stop those processes first.
+    ///
+    /// It removes only a beginning of one record, or zeros no longer than one
+    /// record, after the last complete one: bytes of an append that never
+    /// returned `Ok`, or damage that looks the same. An intact last record
+    /// that lost only its newline is kept and gets the newline back. Any
+    /// other defect is [`DurableAuditError::CorruptRecord`], and the file is
+    /// left as it was.
+    pub fn discard_torn_tail(
+        path: impl Into<PathBuf>,
+    ) -> Result<DurableAuditRepair, DurableAuditError> {
+        discard_torn_tail::<ToolAuditEvent>(&path.into())
+    }
+
     /// Re-reads and validates all durable entries in sequence order.
+    ///
+    /// It reads and hashes the whole file (up to 16 MiB) on the calling
+    /// thread while appends wait, so it is a maintenance call: keep it off
+    /// the request path, and from async code run it with
+    /// `tokio::task::spawn_blocking`.
     pub fn entries(&self) -> Result<Vec<RecordedToolAuditEvent>, DurableAuditError> {
         self.log
             .entries()?

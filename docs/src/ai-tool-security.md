@@ -116,6 +116,12 @@ The approval is consumed once. Its approver and bounded reason are recorded in
 authorized/success/failure audit events, while the payload itself is omitted to
 avoid duplicating secrets or personal data in the audit trail.
 
+`execute` is synchronous, and so is each record it makes: with
+`DurableToolAuditTrail` each one waits for a file flush (calls that run at the
+same time share one). From async code, run `execute` with
+`tokio::task::spawn_blocking` so the flush and the tool do not hold a runtime
+worker.
+
 The sink is called before and after execution. If it rejects the `Authorized`
 record, the tool does not run, a matching approval stays in the context for a
 retry after the sink recovers, and the call returns
@@ -159,6 +165,29 @@ versioned tool stream has 16 MiB and 4,096-record default ceilings, validates
 every frame and event on restart, and rejects corruption, unsafe file types,
 external length changes and quota exhaustion. `try_open_with_max_bytes` may set
 a smaller byte ceiling.
+
+A crash or power loss during an append can leave an unfinished record at the
+end of the file, and the trail then refuses to open (`CorruptRecord`). Since
+13.1 `DurableToolAuditTrail::discard_torn_tail(path)`, called before
+`try_open`, removes a beginning of one record, or zeros no longer than one
+record, after the last complete one; `DurableRagAuditTrail` has the same
+function. An intact last record that lost
+only its newline gets the newline back. Anything else, such as a zeroed file,
+foreign bytes or an earlier defect, is refused with `CorruptRecord`.
+The process stopped before that append returned: a tool whose `Authorized`
+record was cut short did not run, and one whose outcome record was cut short
+may have. Opening does not repair by itself, because damage inside the last
+record can look like a crash. The function returns what it did
+(`DurableAuditRepair`: `NotNeeded`, `UnfinishedRemoved { bytes }` or
+`NewlineRestored`): log the last two, and keep a copy of the file if you must
+investigate.
+
+A trail holds a shared file lock while it is open, and the repair needs it
+alone, so a repair during a restart that overlaps the old process fails with
+`InUse` instead of removing its records. On Windows the file's sharing mode does
+this. A trail of 13.0 or 13.1.0-rc.1 takes no lock: outside Windows, stop those
+processes before a repair. On a file system without file locks trails work as
+before and the repair is refused.
 
 This is a single-process local writer, not an external audit service. Its
 SHA-256 frames detect accidental or same-length record corruption but are not a
