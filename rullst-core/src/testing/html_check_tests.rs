@@ -108,6 +108,30 @@ fn comments_and_cdata_end_exactly_at_their_closer() {
 }
 
 #[test]
+fn the_scan_resumes_exactly_after_a_comment_or_declaration() {
+    for markup in [
+        "<!-- note -->",
+        "<![CDATA[ data ]]>",
+        "<!DOCTYPE html>",
+        "<?xml a?>",
+    ] {
+        // Resuming early in the padding would report one of its tags, and
+        // resuming late would miss the one right after.
+        let padded = markup.replacen(' ', &format!(" {}", "<i<".repeat(40)), 1);
+        for (prefix, page) in [
+            ("", markup),
+            ("<p>text</p>", markup),
+            ("<p>text</p>", &padded),
+        ] {
+            let page = format!("{prefix}{page}<b title=\"a\"id=x>x</b>");
+            let issues = html_issues(&page, Some(STRICT));
+            assert_eq!(issues.len(), 1, "{page}");
+            assert_eq!(issues[0].excerpt(), "id=x>x</b>", "{page}");
+        }
+    }
+}
+
+#[test]
 fn verbatim_elements_nest_and_end() {
     clean("<pre><code>&lt;b&gt;</code> &lt;i&gt;</pre>");
     only("<code>x</code>&lt;b&gt;", HtmlIssueKind::DoubleEscaped);
