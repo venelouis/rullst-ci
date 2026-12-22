@@ -1,0 +1,1 @@
+F="-p rullst-core --all-features --lib"; for i in $(seq 30); do cargo test $F -- cancelled_backup cancelled_restore a_directory_that 2>&1 | grep -E "FAILED|panicked|^error|^test result" || true; done | sort | sed "s/finished in.*//" | uniq -c; echo loop-done
