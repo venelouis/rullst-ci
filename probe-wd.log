@@ -1,0 +1,108 @@
+run https://github.com/venelouis/rullst-ci/actions/runs/51087026377
+### bench
+BENCH old 2 args: median 139 ns, min 136 ns
+BENCH new 2 args: median 309 ns, min 288 ns
+BENCH old 0 args: median 97 ns, min 95 ns
+BENCH new 0 args: median 209 ns, min 200 ns
+### names
+error[E0659]: `test` is ambiguous
+  --> rullst-orm/tests/names_probe.rs:16:3
+  --> rullst-orm/tests/names_probe.rs:3:5
+  --> /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/prelude/mod.rs:162:12
+error: could not compile `rullst-orm` (test "names_probe") due to 1 previous error
+error[E0659]: `test` is ambiguous
+  --> rullst-orm/tests/names_probe.rs:16:3
+  --> rullst-orm/tests/names_probe.rs:3:5
+  --> /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/prelude/mod.rs:162:12
+error: could not compile `rullst-orm` (test "names_probe") due to 1 previous error
+
+.
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 93.63s
+
+### closed
+CLOSED development http 404 result: 
+404
+after stop: Ok(())
+CLOSED production http 404 result: 
+404
+after stop: Ok(())
+### watchdog
+bin target/debug/build/cargo-rullst/4db11dda250eb4a0/out/cargo_rullst-4db11dda250eb4a0
+WD hung SIGKILL left behind in 0 of 80
+WD hung SIGINT left behind in 0 of 80
+  left ['  39488   39488 /bin/bash /tmp/wd/hung --edition 2024 --emit stdout --config skip_children=true', '  39489   39488 sleep 9999']
+WD hung SIGTERM left behind in 1 of 80
+  left ['  39959   39959 /bin/bash /tmp/wd/hung --edition 2024 --emit stdout --config skip_children=true', '  39961   39959 sleep 9999']
+  left ['  39999   39999 /bin/bash /tmp/wd/hung --edition 2024 --emit stdout --config skip_children=true', '  40003   39999 sleep 9999']
+WD hung SIGQUIT left behind in 2 of 80
+WD fast SIGKILL left behind in 0 of 80
+WD fast SIGINT left behind in 0 of 80
+WD fast SIGTERM left behind in 0 of 80
+WD fast SIGQUIT left behind in 0 of 80
+WD pty ctrl-c processes before 3 after []
+WD pty ctrl-backslash processes before 3 after []
+WD pty hangup processes before 3 after []
+WD fast stub with sh rc 0 0.014 s left []
+WD fast stub without sh rc 0 0.014 s left []
+test generators::rustfmt::tests::stubs::an_interrupted_generator_leaves_no_rustfmt_behind ... ok
+test generators::rustfmt::tests::stubs::a_stopped_rustfmt_leaves_no_process_it_started ... ok
+
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 1679 filtered out; finished in 10.36s
+
+0
+### no /proc
+0
+test generators::tests::module_declarations_join_the_others_in_rustfmt_order ... ok
+test generators::rustfmt::tests::stubs::a_rustfmt_that_hangs_is_stopped_at_the_limit ... ok
+test generators::rustfmt::tests::stubs::a_rustfmt_that_succeeds_while_a_child_holds_its_output_is_stopped ... ok
+test generators::rustfmt::tests::stubs::a_stopped_rustfmt_leaves_no_process_it_started ... ok
+
+failures:
+
+---- generators::mail::templates::tests::every_mailable_is_rustfmt_clean_with_short_and_long_names stdout ----
+
+thread 'generators::mail::templates::tests::every_mailable_is_rustfmt_clean_with_short_and_long_names' (44768) panicked at cargo-rullst/src/generators/mail/templates.rs:403:45:
+rustfmt Custom: rustfmt could not format the generated Rust: it exited with exit status: 1
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- generators::rustfmt::tests::stubs::an_interrupted_generator_leaves_no_rustfmt_behind stdout ----
+
+thread 'generators::rustfmt::tests::stubs::an_interrupted_generator_leaves_no_rustfmt_behind' (44867) panicked at cargo-rullst/src/generators/rustfmt_tests.rs:202:68:
+called `Result::unwrap()` on an `Err` value: Error { kind: Uncategorized, message: "no /proc/self/exe available. Is /proc mounted?" }
+
+
+failures:
+    generators::mail::templates::tests::every_mailable_is_rustfmt_clean_with_short_and_long_names
+    generators::rustfmt::tests::stubs::an_interrupted_generator_leaves_no_rustfmt_behind
+
+test result: FAILED. 15 passed; 2 failed; 0 ignored; 0 measured; 1679 filtered out; finished in 10.08s
+
+test generators::dev::process::tests::parent_first_exit_cleans_descendants_before_reaping_and_disarms_the_group ... FAILED
+test generators::dev::process::tests::failed_build_keeps_previous_process_then_fixed_build_restarts_and_reaps ... FAILED
+test generators::dev::process::tests::restarting_the_same_snapshot_has_a_new_process_generation ... FAILED
+assertion failed: active_process(descendant)
+---- generators::dev::process::tests::failed_build_keeps_previous_process_then_fixed_build_restarts_and_reaps stdout ----
+thread 'generators::dev::process::tests::failed_build_keeps_previous_process_then_fixed_build_restarts_and_reaps' (44913) panicked at cargo-rullst/src/generators/dev/process/tests.rs:58:52:
+called `Result::unwrap()` on an `Err` value: Custom { kind: Other, error: "Cargo build failed.\n\nerror: Unable to proceed. Could not locate working directory.: no /proc/self/exe available. Is /proc mounted?\n" }
+called `Result::unwrap()` on an `Err` value: Custom { kind: Other, error: "Cargo build failed.\n\nerror: Unable to proceed. Could not locate working directory.: no /proc/self/exe available. Is /proc mounted?\n" }
+    generators::dev::process::tests::failed_build_keeps_previous_process_then_fixed_build_restarts_and_reaps
+test result: FAILED. 5 passed; 3 failed; 0 ignored; 0 measured; 1688 filtered out; finished in 0.60s
+### busybox
+Unable to find image 'alpine:latest' locally
+latest: Pulling from library/alpine
+da0a1c98e295: Pulling fs layer
+da0a1c98e295: Download complete
+3110d30f97bb: Download complete
+da0a1c98e295: Pull complete
+19992df94a42: Download complete
+Digest: sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
+Status: Downloaded newer image for alpine:latest
+sh: can't kill pid -9: No such process
+rc 1
+    1 root      0:00 sh -c setsid sleep 500 & sleep 0.3; P=$(pgrep -f "sleep 500"|tail -1); echo | sh -c "read -r _; kill -KILL \"-\$1\"" w $P; echo rc $?; sleep 0.2; ps | grep "[s]leep 500" || echo BUSYBOX gone
+    7 root      0:00 sleep 500
+dash gone
+probe/job2.sh: line 18: 45076 Killed                     setsid sleep 501
+bash gone
+probe/job2.sh: line 18: 45084 Killed                     setsid sleep 501
+remote: success

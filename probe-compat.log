@@ -1,0 +1,258 @@
+run https://github.com/venelouis/rullst-ci/actions/runs/51086188315
+== new_c01_plain: ok  
+warning: unnecessary braces around block return value
+== new_c03_unused_self: ok  
+warning: unnecessary braces around block return value
+warning: use of deprecated function `S::f::memoize_leaves_this_out`: `#[memoize]` leaves `self` out of this function, which is called as `Type::name(..)`; remove `self`
+== new_c04_async_no_await: ok  
+warning: unnecessary braces around block return value
+warning: use of deprecated function `f::memoize_leaves_this_out`: this `#[memoize]` function awaits nothing and is compiled as a synchronous function; remove `async`
+== new_c05_const: ok  
+warning: unnecessary braces around block return value
+warning: use of deprecated function `f::memoize_leaves_this_out`: a `#[memoize]` function reads the cache, so it is not `const`; remove `const`
+== new_c06_extern: ok  
+warning: unnecessary braces around block return value
+warning: use of deprecated function `f::memoize_leaves_this_out`: `#[memoize]` leaves the ABI out of this function; memoize a function that the `extern` one calls
+== new_c07_unused_generic: ok  
+warning: unnecessary braces around block return value
+warning: use of deprecated function `f::memoize_leaves_this_out`: `#[memoize]` leaves this generic parameter out of the function, which does not use it; remove it
+== new_c08_unnamed: ok  
+warning: unnecessary braces around block return value
+warning: use of deprecated function `f::memoize_leaves_this_out`: `#[memoize]` leaves this unnamed parameter out of the function; name it, for example `_value`, or remove it
+== new_c09_cfg_false_below: NOCOMPILE  
+error[E0425]: cannot find function `f` in this scope: not found in this scope
+warning: unused import: `rullst_macros::memoize as memoize`
+== new_c10_must_use: ok  
+warning: unnecessary braces around block return value
+warning: unused return value of `f` that must be used
+== new_c11_deny_warnings_clean: ok  
+== new_c12_impl_generic: ok  
+warning: unnecessary braces around block return value
+== new_c13_impl_lifetime: ok  
+warning: unnecessary braces around block return value
+== new_c14_trait_default: ok  
+warning: unnecessary braces around block return value
+== new_c15_recursive: ok  
+warning: unnecessary braces around block return value
+== new_c16_local_names: ok  
+warning: unnecessary braces around block return value
+== new_c17_raw: ok  
+warning: unnecessary braces around block return value
+== new_c18_markup: ok  
+warning: unnecessary braces around block return value
+== new_c19_async_block_in_async: ok  
+warning: unnecessary braces around block return value
+warning: use of deprecated function `f::memoize_leaves_this_out`: this `#[memoize]` function awaits nothing and is compiled as a synchronous function; remove `async`
+== new_c20_own_join_in_async: NOCOMPILE  
+error[E0277]: `impl Future<Output = std::string::String>` doesn't implement `Debug`: the trait `Debug` is not implemented for `impl Future<Output = std::string::String>`
+error[E0369]: binary operation `==` cannot be applied to type `impl Future<Output = std::string::String>`: impl Future<Output = std::string::String>, &str
+warning: unnecessary braces around block return value
+== new_c22_nested_impl_self: ok  
+warning: use of deprecated function `S::f::memoize_leaves_this_out`: `#[memoize]` leaves `self` out of this function, which is called as `Type::name(..)`; remove `self`
+== new_c22b_nested_impl_const_generic_self: ok  
+warning: use of deprecated function `S::f::memoize_leaves_this_out`: `#[memoize]` leaves `self` out of this function, which is called as `Type::name(..)`; remove `self`
+== new_c23_async_closure_brace_pattern: NOCOMPILE  
+error[E0277]: `impl Future<Output = u32>` doesn't implement `Debug`: the trait `Debug` is not implemented for `impl Future<Output = u32>`
+error[E0369]: binary operation `==` cannot be applied to type `impl Future<Output = u32>`: impl Future<Output = u32>, {integer}
+== new_c24_macro_generated: ok  
+== new_c26_unsafe: NOCOMPILE  
+error[E0133]: call to unsafe function `f` is unsafe and requires unsafe block: call to unsafe function
+warning: unnecessary braces around block return value
+== new_c27_where_impl_bound: NOCOMPILE  
+error[E0277]: the trait bound `std::string::String: Copy` is not satisfied: the trait `Copy` is not implemented for `std::string::String`
+warning: unnecessary braces around block return value
+== new_c28_inline_doc: ok  
+warning: unnecessary braces around block return value
+== new_c30_target_feature: NOCOMPILE  
+error[E0133]: call to function `f` with `#[target_feature]` is unsafe and requires unsafe block: call to function with `#[target_feature]`
+warning: unnecessary braces around block return value
+== new_c31_deprecated: ok  
+warning: unnecessary braces around block return value
+warning: use of deprecated function `f`
+== new_c34_macro_rules_self: NOCOMPILE  
+error: `#[memoize]` cannot cache a method: the result can depend on `self`, which is not part of the cache key; memoize a function that takes the values it needs as arguments, and call it from the method
+error[E0061]: this function takes 2 arguments but 1 argument was supplied
+== new_c35_unused_generic_reused_name: NOCOMPILE  
+error[E0282]: type annotations needed: cannot infer type of the type parameter `T` declared on the function `f`
+== new_c37_param_attr: ok  
+warning: unnecessary braces around block return value
+== new_c38_attr_args: ok  
+warning: unnecessary braces around block return value
+warning: use of deprecated function `f::memoize_leaves_this_out`: `#[memoize]` takes no arguments; remove them
+== new_c42_shapes: ok  
+== new_c44_impl_param: ok  
+warning: unnecessary braces around block return value
+== new_c44b_impl_param_same_json: ok  
+warning: unnecessary braces around block return value
+== new_c47_unused_lifetime: ok  
+warning: unnecessary braces around block return value
+== new_c48_result_return: ok  
+== new_c49_fn_ptr: ok  
+warning: unnecessary braces around block return value
+== new_c50_mut_unneeded: ok  
+warning: unnecessary braces around block return value
+warning: variable does not need to be mutable
+== new_c51_unsafe_no_mangle: ok  
+warning: unnecessary braces around block return value
+== new_c52_edition_let_self_import: ok  
+warning: use of deprecated function `S::f::memoize_leaves_this_out`: `#[memoize]` leaves `self` out of this function, which is called as `Type::name(..)`; remove `self`
+== new_c53_forbid_deprecated: NOCOMPILE  
+error: unnecessary braces around block return value
+error: use of deprecated function `f::memoize_leaves_this_out`: this `#[memoize]` function awaits nothing and is compiled as a synchronous function; remove `async`
+== new_c54_async_fn_in_body: ok  
+== new_c55_inner_attr: ok  
+== new_n01_destructured_inline_fmt: NOCOMPILE  
+error[E0061]: this function takes 0 arguments but 1 argument was supplied
+error[E0425]: cannot find value `a` in this scope: not found in this scope
+error[E0425]: cannot find value `b` in this scope: not found in this scope
+== new_n02_const_generic_inline_fmt: NOCOMPILE  
+error[E0107]: function takes 0 generic arguments but 1 generic argument was supplied: expected 0 generic arguments
+error[E0425]: cannot find value `N` in this scope: not found in this scope
+warning: unnecessary braces around block return value
+== new_n03_self_inline_fmt: NOCOMPILE  
+error[E0424]: cannot find value `self` in this scope: `self` value is a keyword only available in methods with a `self` parameter
+error[E0599]: no method named `f` found for struct `S` in the current scope: this is an associated function, not a method
+warning: unnecessary braces around block return value
+== new_n04_partial_inline_fmt: ok  
+== new_n05_patterns: ok  
+warning: unnecessary braces around block return value
+== new_n06_float_roundtrip: ok FLOAT bad 59390 of 199915, e.g. 3.6173820933249795e-303 FLOAT i/7 bad 5764 of 100000 
+warning: unnecessary braces around block return value
+== new_n07_hr_types: ok  
+warning: unnecessary braces around block return value
+== new_n08_async_generic: ok  
+== new_n09_param_cfg: NOCOMPILE  
+error[E0061]: this function takes 2 arguments but 1 argument was supplied
+warning: unnecessary braces around block return value
+== new_n10_serde_skip_arg: RUNFAIL  thread 'main' (14458) panicked at rullst-core/examples/new_n10_serde_skip_arg.rs:3:176: SHARED ENTRY note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace 
+== new_n11_const_shadow: NOCOMPILE  
+error[E0107]: function takes 0 generic arguments but 1 generic argument was supplied: expected 0 generic arguments
+warning: unnecessary braces around block return value
+warning: use of deprecated function `f::memoize_leaves_this_out`: `#[memoize]` leaves this generic parameter out of the function, which does not use it; remove it
+== new_n12_unsafe_async_self_ty: ok  
+warning: unnecessary braces around block return value
+== new_n13_tracing_like_second_attr: ok  
+warning: unnecessary braces around block return value
+== old_c01_plain: ok  
+warning: unnecessary braces around block return value
+== old_c03_unused_self: ok  
+warning: unnecessary braces around block return value
+== old_c04_async_no_await: ok  
+warning: unnecessary braces around block return value
+== old_c05_const: ok  
+warning: unnecessary braces around block return value
+== old_c06_extern: ok  
+warning: unnecessary braces around block return value
+== old_c07_unused_generic: ok  
+warning: unnecessary braces around block return value
+== old_c08_unnamed: ok  
+warning: unnecessary braces around block return value
+== old_c09_cfg_false_below: NOCOMPILE  
+error[E0425]: cannot find function `f` in this scope: not found in this scope
+warning: unused import: `rullst_macros::memoize_old as memoize`
+== old_c10_must_use: ok  
+warning: unnecessary braces around block return value
+== old_c11_deny_warnings_clean: NOCOMPILE  
+error[E0384]: cannot assign to immutable argument `a`: cannot assign to immutable argument
+== old_c12_impl_generic: RUNFAIL assertion `left == right` failed   left: "1u8"  right: "1u16" note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace 
+warning: unnecessary braces around block return value
+== old_c13_impl_lifetime: ok  
+warning: unnecessary braces around block return value
+== old_c14_trait_default: RUNFAIL assertion `left == right` failed   left: "1a"  right: "1b" note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace 
+warning: unnecessary braces around block return value
+== old_c15_recursive: ok  
+warning: unnecessary braces around block return value
+== old_c16_local_names: NOCOMPILE  
+error[E0277]: cannot add `Option<std::string::String>` to `u32`: no implementation for `u32 + Option<std::string::String>`
+warning: unnecessary braces around block return value
+== old_c17_raw: ok  
+warning: unnecessary braces around block return value
+== old_c18_markup: ok  
+warning: unnecessary braces around block return value
+== old_c19_async_block_in_async: ok  
+warning: unnecessary braces around block return value
+== old_c20_own_join_in_async: ok  
+warning: unnecessary braces around block return value
+== old_c22_nested_impl_self: ok  
+== old_c22b_nested_impl_const_generic_self: ok  
+== old_c23_async_closure_brace_pattern: ok  
+== old_c24_macro_generated: RUNFAIL assertion `left == right` failed   left: "1u8"  right: "1u16" note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace 
+== old_c26_unsafe: ok  
+warning: unnecessary braces around block return value
+== old_c27_where_impl_bound: ok  
+warning: unnecessary braces around block return value
+== old_c28_inline_doc: ok  
+warning: unnecessary braces around block return value
+== old_c30_target_feature: ok  
+warning: unnecessary braces around block return value
+== old_c31_deprecated: ok  
+warning: unnecessary braces around block return value
+== old_c34_macro_rules_self: ok  
+== old_c35_unused_generic_reused_name: ok  
+== old_c37_param_attr: ok  
+warning: unnecessary braces around block return value
+== old_c38_attr_args: ok  
+warning: unnecessary braces around block return value
+== old_c42_shapes: ok  
+== old_c44_impl_param: ok  
+warning: unnecessary braces around block return value
+== old_c44b_impl_param_same_json: RUNFAIL assertion `left == right` failed   left: 1  right: 8 note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace 
+warning: unnecessary braces around block return value
+== old_c47_unused_lifetime: ok  
+warning: unnecessary braces around block return value
+== old_c48_result_return: ok  
+== old_c49_fn_ptr: ok  
+warning: unnecessary braces around block return value
+== old_c50_mut_unneeded: ok  
+warning: unnecessary braces around block return value
+== old_c51_unsafe_no_mangle: ok  
+warning: unnecessary braces around block return value
+== old_c52_edition_let_self_import: ok  
+== old_c53_forbid_deprecated: NOCOMPILE  
+error: unnecessary braces around block return value
+== old_c54_async_fn_in_body: ok  
+== old_c55_inner_attr: ok  
+warning: unused variable: `z`: help: if this is intentional, prefix it with an underscore: `_z`
+== old_n01_destructured_inline_fmt: NOCOMPILE  
+error[E0061]: this function takes 0 arguments but 1 argument was supplied
+error[E0425]: cannot find value `a` in this scope: not found in this scope
+error[E0425]: cannot find value `b` in this scope: not found in this scope
+== old_n02_const_generic_inline_fmt: NOCOMPILE  
+error[E0107]: function takes 0 generic arguments but 1 generic argument was supplied: expected 0 generic arguments
+error[E0425]: cannot find value `N` in this scope: not found in this scope
+warning: unnecessary braces around block return value
+== old_n03_self_inline_fmt: NOCOMPILE  
+error[E0424]: cannot find value `self` in this scope: `self` value is a keyword only available in methods with a `self` parameter
+error[E0599]: no method named `f` found for struct `S` in the current scope: this is an associated function, not a method
+warning: unnecessary braces around block return value
+== old_n04_partial_inline_fmt: NOCOMPILE  
+error[E0061]: this function takes 0 arguments but 1 argument was supplied
+error[E0425]: cannot find value `a` in this scope: not found in this scope
+error[E0425]: cannot find value `b` in this scope: not found in this scope
+== old_n05_patterns: NOCOMPILE  
+error[E0061]: this function takes 2 arguments but 5 arguments were supplied
+error[E0425]: cannot find value `a` in this scope: not found in this scope
+error[E0425]: cannot find value `h` in this scope: not found in this scope
+== old_n06_float_roundtrip: ok FLOAT bad 59390 of 199915, e.g. 3.6173820933249795e-303 FLOAT i/7 bad 5764 of 100000 
+warning: unnecessary braces around block return value
+== old_n07_hr_types: RUNFAIL assertion `left == right` failed   left: "fn(&'_ u8)"  right: "fn(&u8)" note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace 
+warning: unnecessary braces around block return value
+== old_n08_async_generic: NOCOMPILE  
+error[E0107]: function takes 0 generic arguments but 2 generic arguments were supplied: expected 0 generic arguments
+error[E0277]: `usize` is not a future: `usize` is not a future
+error[E0425]: cannot find type `T` in this scope: not found in this scope
+== old_n09_param_cfg: NOCOMPILE  
+error[E0061]: this function takes 2 arguments but 1 argument was supplied
+warning: unnecessary braces around block return value
+== old_n10_serde_skip_arg: RUNFAIL  thread 'main' (15506) panicked at rullst-core/examples/old_n10_serde_skip_arg.rs:3:176: SHARED ENTRY note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace 
+== old_n11_const_shadow: NOCOMPILE  
+error[E0107]: function takes 0 generic arguments but 1 generic argument was supplied: expected 0 generic arguments
+warning: unnecessary braces around block return value
+== old_n12_unsafe_async_self_ty: NOCOMPILE  
+error[E0061]: this function takes 0 arguments but 1 argument was supplied
+error[E0277]: `u32` is not a future: `u32` is not a future
+error[E0425]: cannot find value `a` in this scope
+== old_n13_tracing_like_second_attr: NOCOMPILE  
+error[E0728]: `await` is only allowed inside `async` functions and blocks: only allowed inside `async` functions and blocks
+warning: unnecessary braces around block return value
+remote: success
