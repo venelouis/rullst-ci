@@ -1,0 +1,1 @@
+cargo test -p rullst-orm --features drivers-all --lib --test driver_contract_sqlite --test matrix_postgres --test matrix_mysql --test matrix_mariadb --no-fail-fast; cargo test -p rullst-orm-macros --all-features --lib; cargo clippy -p rullst-orm-macros -p rullst-orm --all-features --all-targets -- -D warnings

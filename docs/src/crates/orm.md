@@ -623,6 +623,21 @@ application's own error type when it implements `From<rullst_orm::Error>` and
 `Display`; failures of the transaction itself, such as a commit rejected by a
 deferred constraint, arrive through that conversion.
 
+Return a database error from the closure instead of ignoring it. After a
+deadlock MySQL and MariaDB have already rolled the whole transaction back, and
+PostgreSQL refuses the rest of a transaction after any error. Later ORM calls
+in that closure fail, and `Orm::transaction` returns an error even if the
+closure returns `Ok` (since 13.1.0-rc.2). To retry a deadlock, call
+`Orm::transaction` again. To ignore an expected error such as a duplicate, run
+the statement in a nested `Orm::transaction`, whose savepoint undoes only that
+statement.
+
+The transaction belongs to the task that runs the closure. A task started with
+`tokio::spawn` commits on its own, even when the transaction rolls back: use
+`tokio::join!` inside the closure, and call `Orm::ensure_in_transaction()?`
+(since 13.1.0-rc.2) at the start of code that must be part of its caller's
+transaction.
+
 ### Query values
 
 Filters such as `where_eq` and `where_in`, `Orm::raw(..).bind(..)` and
