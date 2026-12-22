@@ -1,0 +1,1 @@
+set +e; r=0; for c in "rullst-connect --all-features" "rullst-auth --all-features" "rullst-privacy --all-features" "rullst-core --all-features --lib artisan"; do echo "== $c"; cargo test -p $c > o 2>&1 || r=1; grep -E "test result|panicked|FAILED|^error" o; done; exit $r
