@@ -1,0 +1,1 @@
+cargo clippy -p rullst-iot -p rullst-labs -p rullst-media -p rullst --all-features --all-targets -- -D warnings 2>&1 | grep -E "^error|-->|Finished"; cargo test -p rullst-labs --all-features --test cleanup_paging 2>&1 | tail -3
