@@ -1,0 +1,1 @@
+F="-p rullst-core --all-features --lib"; for i in $(seq 60); do cargo test $F -- cancelled_backup cancelled_restore a_directory_that 2>&1 | grep -E "FAILED|panicked|^error|^test result" || true; done | sort | sed "s/finished in.*//" | uniq -c; cargo clippy -p rullst-core --all-features --all-targets -- -D warnings 2>&1 | tail -3
