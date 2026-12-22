@@ -1,0 +1,1 @@
+cargo test -p rullst-core --lib --all-features security > o.txt 2>&1 || r=1; grep -A3 "FAILED\|panicked\|^test result\|^error" o.txt; cargo clippy -p rullst-core --lib --tests --benches --all-features -- -D warnings 2>&1 | tail -n 30; exit ${r:-0}
