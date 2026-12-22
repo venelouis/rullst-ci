@@ -5920,6 +5920,7 @@ dependencies = [
  "jiff 1.0.0",
  "lettre",
  "rand 0.10.4",
+ "rcgen",
  "reqwest",
  "rullst-capital",
  "rullst-core",
@@ -5929,6 +5930,7 @@ dependencies = [
  "sha2 0.11.1",
  "sqlx",
  "tokio",
+ "tokio-rustls",
  "tracing",
  "url",
 ]
