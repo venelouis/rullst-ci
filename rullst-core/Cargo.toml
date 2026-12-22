@@ -54,6 +54,9 @@ serde_json = { workspace = true, features = ["std"] }
 toml = { workspace = true }
 rullst-macros = { workspace = true }
 thiserror = { workspace = true }
+# `#[memoize]` keys: a `TypeId` for types that are not `'static`. The standard
+# library's needs `'static`, and `type_name` is the same for different types.
+typeid = "1.0.3"
 http = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
@@ -130,8 +133,6 @@ futures-util = { workspace = true, features = ["sink"] }
 proptest = "1.11.0"
 sqlx = { workspace = true, features = ["runtime-tokio", "sqlite"] }
 tempfile = "3.27.0"
-# tests/trybuild.rs: the messages of compile errors in application code.
-trybuild = "1.0.121"
 tokio = { workspace = true, features = ["process", "test-util"] }
 testcontainers = { version = "0.27.3", default-features = false, features = ["aws-lc-rs"] }
 # tests/tls_provider.rs: an HTTPS client and a TLS PostgreSQL connection
