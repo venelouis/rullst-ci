@@ -92,6 +92,8 @@ where
         let path = path.into();
         validate_target(&path)?;
         let mut file = open_audit_file(&path)?;
+        // Before the first read, so a repair cannot shorten what is read.
+        tail::share_with_trails(&file)?;
         let metadata = file
             .metadata()
             .map_err(|error| io_failure("metadata", &error))?;

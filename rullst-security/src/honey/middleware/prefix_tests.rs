@@ -199,3 +199,38 @@ async fn lifting_a_ban_admits_the_whole_64_and_clears_its_records() {
     status(&app, "/.env", first).await;
     assert_eq!(status(&app, "/", first).await, StatusCode::FORBIDDEN);
 }
+
+#[tokio::test]
+async fn a_ban_of_another_state_keeps_its_record() {
+    let telemetry = crate::telemetry::SecurityStore::global();
+    let state = || HoneypotState::new(vec!["/.env".to_string()]);
+    let (first, second) = (state(), state());
+    let peer = "198.18.77.5";
+    for state in [&first, &second] {
+        status(&app(state), "/.env", "198.18.77.5:5000").await;
+    }
+    assert!(!state().unban_ip(peer));
+    assert!(telemetry.is_banned(peer));
+
+    assert!(first.unban_ip(peer));
+    assert!(second.is_banned(peer));
+    assert!(telemetry.is_banned(peer));
+
+    assert!(second.unban_ip(peer));
+    assert!(!telemetry.is_banned(peer));
+    for invalid in ["198.18.77.0/24", "", "*", "::/0", "198.18.77.5:5000"] {
+        assert!(!second.unban_ip(invalid), "{invalid}");
+    }
+}
+
+#[tokio::test]
+async fn zz_review_two_states() {
+    let store = crate::telemetry::SecurityStore::global();
+    let a = HoneypotState::new(vec!["/.env".to_string()]); let b = HoneypotState::new(vec!["/admin.php".to_string()]);
+    let (x, y) = (app(&b), app(&a));
+    let _ = status(&x, "/admin.php", "198.18.77.5:5000").await;
+    println!("H banned in B {}, listed {}", b.is_banned("198.18.77.5"), store.is_banned("198.18.77.5"));
+    println!("H unban in A {}; still banned in B {}, listed {}", a.unban_ip("198.18.77.5"), b.is_banned("198.18.77.5"), store.is_banned("198.18.77.5"));
+    println!("H B answers {}", status(&x, "/", "198.18.77.5:5000").await); let _ = y;
+    for bad in ["198.18.77.0/24", "", "*", "::/0", "198.18.77.5:5000"] { println!("H unban {bad:?} {}", b.unban_ip(bad)); }
+}
