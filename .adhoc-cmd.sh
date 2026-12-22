@@ -1,0 +1,1 @@
+set +e; r=0; python3 .github/check-connect-sql.py > o 2>&1 || r=1; grep -vE "Compiling|Download|Pull" o | tail -40; cargo test -p rullst-connect --all-features 2>&1 | grep -E "^error|panicked|FAILED|test result"; cargo clippy -p rullst-connect --all-features --all-targets -- -D warnings 2>&1 | grep -E "^(error|warning)|-->|Finished"; exit $r
