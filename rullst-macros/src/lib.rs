@@ -32,6 +32,7 @@ mod billable_tests;
 mod html_parser;
 mod i18n;
 mod memoize;
+mod memoize_old;
 #[cfg(test)]
 mod memoize_tests;
 #[cfg(test)]
@@ -463,4 +464,10 @@ fn expand_billable(input: &syn::DeriveInput) -> syn::Result<proc_macro2::TokenSt
             #grace_period_fn
         }
     })
+}
+
+#[proc_macro_attribute]
+pub fn memoize_old(_attr: TokenStream, item: TokenStream) -> TokenStream {
+    let input = syn::parse_macro_input!(item as syn::ItemFn);
+    memoize_old::expand_memoize_old(&input).into()
 }
