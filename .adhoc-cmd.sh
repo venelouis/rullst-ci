@@ -1,0 +1,1 @@
+cargo test -p rullst-orm-macros 2>&1 | grep -v "ok$" | tail -40; cargo test -p rullst-core --all-features --test trybuild 2>&1 | tail -80; cargo clippy -p rullst-orm-macros --all-features --all-targets -- -D warnings; cargo test -p rullst --all-features --test feature_tests 2>&1 | tail -15; git status --short; git diff Cargo.lock
