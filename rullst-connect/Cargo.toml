@@ -80,6 +80,10 @@ name = "provider_bench"
 harness = false
 
 [[example]]
+name = "discord_live_check"
+required-features = ["axum"]
+
+[[example]]
 name = "axum_example"
 required-features = ["axum"]
 
