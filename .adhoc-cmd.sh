@@ -1,0 +1,1 @@
+cargo test -p rullst-orm-macros --lib option_hint 2>&1 | tail -12; sed -i "s/edits \* 2 < option.len()/edits + 2 < option.len()/" rullst-orm-macros/src/option_hint.rs; if cargo test -p rullst-orm-macros --lib option_hint 2>&1 | grep "test result: FAILED"; then echo mutant caught; else exit 1; fi
