@@ -1,0 +1,1 @@
+curl -sSL https://github.com/crate-ci/typos/releases/download/v1.36.2/typos-v1.36.2-x86_64-unknown-linux-musl.tar.gz | tar xz -C /tmp ./typos; /tmp/typos && echo typos-ok; cargo test -p rullst-core --all-features --lib artisan 2>&1 | grep -E "test result|FAILED|panicked|^error" || true
