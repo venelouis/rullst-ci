@@ -6,6 +6,7 @@ use std::fmt;
 use crate::{Error, Orm};
 
 mod claim;
+mod claim_mysql;
 #[cfg(test)]
 mod claim_tests;
 mod row;
