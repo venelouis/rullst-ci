@@ -1,0 +1,1 @@
+set +e; r=0; cargo clippy --workspace --all-features --all-targets -- -D warnings || r=1; echo "clippy $r"; rustup toolchain install nightly-2026-08-21 --profile minimal >/dev/null 2>&1; python3 .github/public-api.py --check rullst-orm rullst-core rullst-auth rullst-security rullst-mail rullst-macros rullst-orm-macros; a=$?; echo "public-api $a"; exit $((r+a))
