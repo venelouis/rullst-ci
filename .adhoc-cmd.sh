@@ -1,0 +1,1 @@
+set +e; r=0; cargo test -p rullst-studio --all-features --lib nl_sql || r=1; cargo test -p rullst-nexus --features webhooks --lib webhooks || r=1; cargo clippy -p rullst-studio --all-features --all-targets -- -D warnings || r=1; python3 .github/public-api.py --check rullst-studio || r=1; exit $r
