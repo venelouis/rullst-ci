@@ -1,0 +1,1 @@
+F="-p rullst-core --all-features --lib"; cargo test $F db::backup 2>&1 | grep -E "^test result|FAILED|panicked|^error"; for i in $(seq 25); do cargo test $F -- cancelled_backup a_directory_that staging 2>&1 | grep -E "FAILED|panicked|^error"; done; echo loop-done; cargo clippy -p rullst-core --all-features --all-targets -- -D warnings 2>&1 | tail -3
