@@ -1,0 +1,1 @@
+cargo fetch --locked >/dev/null 2>&1; cargo test -p cargo-rullst --test pwa_scaffold_cli --test age_gate_scaffold_cli --test privacy_scaffold_cli --no-fail-fast 2>&1 | grep -E "^test |test result|panicked|^error|too long|failed to download"
