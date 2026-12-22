@@ -129,6 +129,45 @@ mod stubs {
         }
     }
 
+    /// Whether process `id` is running (a zombie is not).
+    fn running(id: &str) -> bool {
+        let output = std::process::Command::new("ps")
+            .args(["-o", "stat=", "-p", id])
+            .output()
+            .unwrap();
+        let state = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+        !state.is_empty() && !state.starts_with('Z')
+    }
+
+    /// Both ways to reach the limit: the program is still running, or it has
+    /// exited while a process it started holds the output pipe.
+    #[test]
+    fn a_stopped_rustfmt_leaves_no_process_it_started() {
+        for body in [
+            "sleep 60 &\necho $! > '@'\nwait",
+            "sleep 60 &\necho $! > '@'\nexit 0",
+            "(sleep 60 & echo $! > '@'; wait) &\nwait",
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let child = dir.path().join("child");
+            let stub = Stub::new(&body.replace('@', &child.display().to_string()));
+            // Long enough for the shell to record its child on a busy machine.
+            let limit = Duration::from_secs(3);
+            let error = formatted_with(stub.program.as_os_str(), SOURCE, limit).unwrap_err();
+            assert!(matches!(error, FormatError::TimedOut(_)), "{error:?}");
+            let id = fs::read_to_string(&child).unwrap().trim().to_owned();
+            assert!(!id.is_empty(), "{body}");
+            let waited = Instant::now();
+            while running(&id) {
+                assert!(
+                    waited.elapsed() < Duration::from_secs(5),
+                    "{body}: {id} still runs"
+                );
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+    }
+
     #[test]
     fn a_rustfmt_that_refuses_the_source_fails_with_its_status() {
         let stub = Stub::new("cat > /dev/null\nexit 3");
