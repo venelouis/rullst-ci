@@ -1,0 +1,1 @@
+set +e; r=0; cargo clippy -p rullst-orm --all-features --all-targets -- -D warnings || r=1; cargo clippy -p rullst-orm --features drivers-all --all-targets -- -D warnings || r=1; RUSTDOCFLAGS="-D warnings" cargo doc -p rullst-orm --all-features --no-deps || r=1; exit $r
