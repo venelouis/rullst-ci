@@ -324,3 +324,73 @@ fn a_repair_during_appends_removes_no_acknowledged_record() {
     drop(log);
     std::fs::remove_file(&path).expect("remove");
 }
+#[test]
+fn zz_holder() {
+    let Some(p) = std::env::var_os("ZZ_HOLD") else { return };
+    let log = DurableAuditLog::<Note>::try_open(&p).unwrap(); log.append(note("held")).unwrap();
+    std::fs::write(PathBuf::from(&p).with_extension("ready"), b"1").unwrap();
+    std::thread::sleep(std::time::Duration::from_secs(60));
+}
+#[test]
+fn zz_review2() {
+    let p = scratch();
+    // 1. Writers reopen and append while two repairs loop; a torn tail is planted between trails.
+    let (mut lost, mut cut, mut inuse, mut acked_all, mut maxwait) = (0u32, 0u32, 0u32, 0usize, std::time::Duration::ZERO);
+    let rounds = 60;
+    for r in 0..rounds {
+        std::fs::remove_file(&p).ok(); drop(DurableAuditLog::<Note>::try_open(&p).unwrap());
+        let stop = std::sync::atomic::AtomicBool::new(false); let c = AtomicU32::new(0); let u = AtomicU32::new(0);
+        let big = "z".repeat(if r % 2 == 0 { 15_000 } else { 40 });
+        let acked = std::thread::scope(|s| {
+            for _ in 0..2 { s.spawn(|| while !stop.load(Ordering::Relaxed) { match discard_torn_tail::<Note>(&p) { Ok(n) if n > 0 => { c.fetch_add(1, Ordering::Relaxed); } Err(DurableAuditError::InUse) => { u.fetch_add(1, Ordering::Relaxed); } Ok(_) => {} Err(e) => println!("K repair {e:?}") } }); }
+            let mut acked = 0usize;
+            for session in 0..12 {
+                let began = std::time::Instant::now();
+                let log = loop { match DurableAuditLog::<Note>::try_open(&p) { Ok(l) => break l, Err(DurableAuditError::InUse) => std::thread::yield_now(), Err(DurableAuditError::CorruptRecord { .. }) => std::thread::yield_now(), Err(e) => { println!("K open {e:?}"); std::thread::yield_now() } } if began.elapsed().as_secs() > 20 { panic!("opening waits") } };
+                for _ in 0..8 { let t = std::time::Instant::now(); log.append(note(&big)).unwrap(); maxwait = maxwait.max(t.elapsed()); acked += 1; }
+                drop(log);
+                if session % 3 == 0 { use std::io::Write; if let Ok(mut f) = std::fs::OpenOptions::new().append(true).open(&p) { let _ = f.write_all(b"0000001"); } }
+            }
+            stop.store(true, Ordering::Relaxed); acked
+        });
+        let _ = discard_torn_tail::<Note>(&p);
+        let kept = DurableAuditLog::<Note>::try_open(&p).unwrap().entries().unwrap().len();
+        if kept != acked { lost += 1; println!("K acked {acked} kept {kept}"); }
+        acked_all += acked; cut += c.into_inner(); inuse += u.into_inner();
+    }
+    println!("K race rounds {rounds} acked {acked_all} repairs that cut {cut} in-use refusals {inuse} rounds with loss {lost} slowest append {maxwait:?}");
+    // 2. Two trails on one file.
+    std::fs::remove_file(&p).ok();
+    let (a, b) = (DurableAuditLog::<Note>::try_open(&p).unwrap(), DurableAuditLog::<Note>::try_open(&p));
+    println!("K two trails open {}; a {:?}; b {:?}; repair {:?}", b.is_ok(), a.append(note("a")), b.as_ref().unwrap().append(note("b")), discard_torn_tail::<Note>(&p));
+    drop(a); println!("K one closed: {:?}", discard_torn_tail::<Note>(&p)); drop(b); println!("K both closed: {:?}", discard_torn_tail::<Note>(&p));
+    // 3. A trail in another process, then killed.
+    std::fs::remove_file(&p).ok(); let ready = p.with_extension("ready"); std::fs::remove_file(&ready).ok();
+    let mut child = std::process::Command::new(std::env::current_exe().unwrap()).args(["zz_holder", "--test-threads=1"]).env("ZZ_HOLD", &p).stdout(std::process::Stdio::null()).spawn().unwrap();
+    while !ready.exists() { std::thread::sleep(std::time::Duration::from_millis(20)); }
+    let alive = discard_torn_tail::<Note>(&p); child.kill().unwrap(); child.wait().unwrap();
+    println!("K other process alive {alive:?}; killed {:?}; opens {}", discard_torn_tail::<Note>(&p), DurableAuditLog::<Note>::try_open(&p).is_ok()); std::fs::remove_file(&ready).ok();
+    // 4. Damage.
+    let check = |what: &str, bytes: Vec<u8>| { std::fs::write(&p, &bytes).unwrap(); let r = discard_torn_tail::<Note>(&p); let same = std::fs::read(&p).unwrap() == bytes; println!("K {what}: {r:?} unchanged {same} opens {:?}", DurableAuditLog::<Note>::try_open(&p).ok().map(|l| l.entries().unwrap().len())); };
+    let two = file_with(&["first", "second"]); let n = two.len();
+    for byte in [b' ', 0, 0x8a] { let mut b = two.clone(); b[n - 1] = byte; check("newline damaged", b); }
+    check("newline missing", two[..n - 1].to_vec());
+    let mut b = two.clone(); b[n - 1] = b' '; b[n - 3] ^= 1; check("newline and record damaged", b);
+    check("file zeroed", vec![0; 41_513]); check("short zeroed file", vec![0; n]);
+    let mut b = two.clone(); b.extend(vec![b'x'; 1_000_000]); check("1 MB foreign", b);
+    let mut b = two.clone(); b.extend(vec![b'x'; 10]); check("10 foreign bytes", b);
+    let mut b = two.clone(); b.extend(vec![0; 17_000]); check("17000 zeros", b);
+    // 5. Every offset, plain and followed by zeros, text with multi-byte characters.
+    let one = file_with(&["first"]); let full = file_with(&["first", "h\u{e9}llo \u{1f600} \"q\"\n end"]); let mut bad = 0;
+    for cut in one.len()..full.len() { for zeros in [0, 1, 300] { let mut b = full[..cut].to_vec(); b.resize(cut + zeros, 0); std::fs::write(&p, &b).unwrap(); let r = discard_torn_tail::<Note>(&p); let kept = DurableAuditLog::<Note>::try_open(&p).map(|l| l.entries().unwrap().len()); let want = if cut == full.len() - 1 { 2 } else { 1 }; if r.is_err() || kept != Ok(want) { bad += 1; println!("K cut {cut} zeros {zeros}: {r:?} {kept:?}"); } } }
+    println!("K offsets {} times 3, not repaired {bad}", full.len() - one.len());
+    std::fs::remove_file(&p).ok();
+    // 6. Read-only directory.
+    #[cfg(unix)] { use std::os::unix::fs::PermissionsExt; let d = scratch(); std::fs::create_dir(&d).unwrap(); let q = d.join("a"); std::fs::write(&q, &two[..n - 4]).unwrap(); std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o500)).unwrap();
+        println!("K read-only directory: {:?}; missing file {:?}", discard_torn_tail::<Note>(&q), discard_torn_tail::<Note>(&d.join("b"))); std::fs::set_permissions(&q, std::fs::Permissions::from_mode(0o400)).unwrap(); println!("K read-only file: {:?}", discard_torn_tail::<Note>(&q)); std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o700)).unwrap(); std::fs::remove_dir_all(&d).unwrap(); }
+}
+#[test]
+fn zz_nolock() {
+    let p = scratch(); let log = DurableAuditLog::<Note>::try_open(&p); println!("K no locks: open {} append {:?}", log.is_ok(), log.as_ref().unwrap().append(note("x"))); drop(log);
+    println!("K no locks: repair {:?}", discard_torn_tail::<Note>(&p)); std::fs::remove_file(&p).ok();
+}
