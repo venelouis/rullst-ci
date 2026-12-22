@@ -1,0 +1,3 @@
+extern crate rullst_core as rullst;
+use rullst_macros::memoize;
+#[memoize] fn f<'a>(a:&str)->String{a.into()} fn main(){for _ in 0..2{assert_eq!(f("x"),"x");}}
