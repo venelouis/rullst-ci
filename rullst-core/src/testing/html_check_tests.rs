@@ -108,6 +108,28 @@ fn comments_and_cdata_end_exactly_at_their_closer() {
 }
 
 #[test]
+fn the_scan_resumes_exactly_after_a_comment_or_declaration() {
+    for (open, close) in [
+        ("<!--", "-->"),
+        ("<![CDATA[", "]]>"),
+        ("<!DOCTYPE", ">"),
+        ("<?xml", ">"),
+    ] {
+        for prefix in ["", "<p>text</p>"] {
+            // Resuming early would read one of these as a broken tag.
+            let content = "<i".repeat(40);
+            let block = format!("{prefix}{open} {content}<{close}");
+            clean(&block);
+            // Resuming late would miss the broken tag right after.
+            only(
+                &format!("{block}<b title=\"a\"id=x>x</b>"),
+                HtmlIssueKind::MalformedMarkup,
+            );
+        }
+    }
+}
+
+#[test]
 fn verbatim_elements_nest_and_end() {
     clean("<pre><code>&lt;b&gt;</code> &lt;i&gt;</pre>");
     only("<code>x</code>&lt;b&gt;", HtmlIssueKind::DoubleEscaped);
