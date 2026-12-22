@@ -1,0 +1,1 @@
+cargo test -p cargo-rullst --test age_gate_scaffold_cli --test pwa_scaffold_cli --test privacy_scaffold_cli --no-fail-fast 2>&1 | grep -vE "^ +(Compiling|Downloaded|Downloading)" | grep -E -A25 "panicked at" | cut -c1-600 | head -60
