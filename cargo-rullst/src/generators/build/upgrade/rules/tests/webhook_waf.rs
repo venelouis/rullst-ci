@@ -86,3 +86,30 @@ fn the_13_1_saas_starter_is_not_reported() {
     );
     assert_eq!(findings(&project), []);
 }
+
+#[test]
+fn zz_probe_variants() {
+    for (label, list, apple) in [
+        ("exact", "[\"/auth/apple/callback\"]", true),
+        ("noapple", "[\"/auth/apple/callback\"]", false),
+        ("slash", "[\"/auth/apple/callback/\"]", true),
+        ("case", "[\"/auth/Apple/callback\"]", true),
+        ("wild", "[\"/auth/*/callback\"]", true),
+        ("star", "[\"/auth/apple/callback*\"]", true),
+        ("dbl", "[\"/auth//apple/callback\"]", true),
+        ("pre", "[\"/v1/auth/apple/callback\"]", true),
+        ("pct", "[\"/auth/%61pple/callback\"]", true),
+        ("google", "[\"/auth/google/callback\"]", true),
+        ("dots", "[\"/auth/../apple/callback\"]", true),
+        ("same line", "[\"/auth/apple/callback\", \"/partner/webhook\"]", true),
+        ("same line 2", "[\"/partner/webhook\", \"/auth/apple/callback\"]", true),
+        ("nested", "[\"/auth/apple/callback/webhook\"]", true),
+        ("escaped", "[\"/auth/\\u0061pple/callback\", \"/p/webhook\"]", true),
+    ] {
+        let project = Project::new();
+        project.write("Rullst.toml", &format!("[security]\ncsrf_signed_webhook_paths = {list}\n"));
+        project.write("src/controllers/oauth/google.rs", "fn a(){}");
+        if apple { project.write("src/controllers/oauth/apple.rs", "// written by hand\n"); }
+        println!("PROBE {label}: {}", findings(&project).len());
+    }
+}

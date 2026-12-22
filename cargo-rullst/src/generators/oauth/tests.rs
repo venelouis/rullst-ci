@@ -387,6 +387,25 @@ mod providers_tests;
 #[path = "start_limits_tests.rs"]
 mod start_limits_tests;
 
+#[test]
+fn zz_probe_comments() {
+    for list in [
+        "[]", "[ # c1\n]", "[\n    # c1\n]", "[\n    \"/a\",\n    # c1\n\n    # c2\n]",
+        "[\n    \"/a\", # c1\n    \"/b\" # c2\n    # c3\n]", "[\"/a\",] # c1",
+        "[\n    # c1\n    \"/a\"\n    , # c2\n]", "[\r\n    \"/a\", # c1\r\n]",
+    ] {
+        let t = tempfile::tempdir().unwrap();
+        let root = t.path().canonicalize().unwrap();
+        fs::write(root.join("Rullst.toml"), format!("[security]\ncsrf_signed_webhook_paths = {list}\ncsp = \"x\"\n")).unwrap();
+        let edit = edits::csrf_exemption(&root, "/auth/apple/callback").unwrap().unwrap();
+        writes::apply(&[edit]).unwrap();
+        let out = read(&root, "Rullst.toml");
+        let ok = out.parse::<toml::Table>().is_ok();
+        let kept = (1..4).all(|n| !list.contains(&format!("c{n}")) || out.contains(&format!("# c{n}")));
+        println!("PROBE-C valid={ok} kept={kept} {out:?}");
+    }
+}
+
 /// The callback joins an existing list without touching the comments in it,
 /// such as another entry's review marker after the last comma.
 #[test]

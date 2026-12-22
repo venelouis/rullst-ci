@@ -1,0 +1,1 @@
+cargo test -p cargo-rullst --lib zz_probe -- --nocapture --test-threads=1; cargo test -p cargo-rullst --lib oauth; cargo test -p cargo-rullst --lib webhook_waf; cargo test -p cargo-rullst --test oauth_scaffold_cli
