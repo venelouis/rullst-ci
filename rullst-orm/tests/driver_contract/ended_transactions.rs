@@ -52,8 +52,21 @@ async fn take_notes() -> Vec<String> {
 fn assert_ended<T: std::fmt::Debug>(result: Result<T, Error>, case: &str) {
     assert!(
         matches!(&result, Err(Error::DatabaseError(message))
-            if message.starts_with("the database rolled back this whole transaction")),
+            if message.starts_with("the database ended this whole transaction")
+                || message.starts_with("PostgreSQL discarded this whole transaction")),
         "{case}: {result:?}"
+    );
+}
+
+/// A PostgreSQL error, which no retry can cure, names the way out.
+fn assert_discarded<T: std::fmt::Debug>(result: Result<T, Error>, failed: &str) {
+    assert!(
+        matches!(&result, Err(Error::DatabaseError(message))
+            if message.contains(failed)
+                && message.contains("nested Orm::transaction")
+                && message.contains("ON CONFLICT")
+                && !message.contains("again")),
+        "{failed}: {result:?}"
     );
 }
 
@@ -75,13 +88,25 @@ pub(super) async fn exercise() {
     }
 
     let driver = Orm::driver().expect("driver");
-    swallowed_error(driver).await;
-    recovered_error_still_commits(driver).await;
-    if driver == "mysql" {
-        deadlock_victim().await;
-        lock_wait_timeout_keeps_the_transaction().await;
+    handled_postgres_errors_keep_the_13_0_result(driver).await;
+    own_transaction_control_keeps_the_13_0_result(driver).await;
+    for strict in [false, true] {
+        Orm::set_strict_transactions(strict);
+        swallowed_error(driver, strict).await;
+        failed_save_after_a_recovered_one(driver, strict).await;
+        recovered_error_still_commits(driver).await;
+        clean_save_never_waits_for_a_held_handle(driver).await;
+        savepoints_stay_available().await;
+        if driver == "mysql" {
+            deadlock_victim().await;
+            lock_wait_timeout_keeps_the_transaction().await;
+            signalled_deadlock_state_keeps_the_transaction().await;
+            compound_statement_is_not_transaction_control().await;
+        }
     }
-    own_transaction_control(driver).await;
+    strict_transactions_report_handled_postgres_errors(driver).await;
+    own_transaction_control_is_refused(driver).await;
+    Orm::set_strict_transactions(false);
     spawned_work_is_outside_the_transaction(driver).await;
 
     for table in ["contract_ended_notes", "contract_ended_rows"] {
@@ -91,7 +116,7 @@ pub(super) async fn exercise() {
 
 /// PostgreSQL aborts the transaction on any error and SQLite ends it for
 /// `OR ROLLBACK`; MySQL keeps it for a duplicate key.
-async fn swallowed_error(driver: &'static str) {
+async fn swallowed_error(driver: &'static str, strict: bool) {
     run(&insert("taken")).await;
     let callbacks = Arc::new(AtomicUsize::new(0));
     let ran = callbacks.clone();
@@ -115,7 +140,6 @@ async fn swallowed_error(driver: &'static str) {
             );
             let later = Orm::raw(insert("after")).execute().await;
             let saved = note("saved").save().await;
-            // On PostgreSQL the failed save ends the transaction.
             let again = Orm::raw(insert("again")).execute().await;
             let read = ContractEndedNote::query().count().await;
             match driver {
@@ -124,11 +148,6 @@ async fn swallowed_error(driver: &'static str) {
                     saved.expect("save");
                     again.expect("second raw statement");
                     read.expect("read");
-                }
-                "postgres" => {
-                    assert!(later.is_err() && saved.is_err());
-                    assert_ended(again, "raw statement after a failed save");
-                    assert_ended(read, "read after a failed save");
                 }
                 _ => {
                     assert_ended(later, "raw statement");
@@ -150,10 +169,45 @@ async fn swallowed_error(driver: &'static str) {
             take_notes().await,
             ["after", "again", "before", "saved", "taken"]
         );
+        return;
+    }
+    if driver == "postgres" && !strict {
+        // Nothing is stored, so 13.0's result stays.
+        result.expect("13.0's result");
     } else {
         assert_ended(result, "commit after a swallowed error");
         assert_eq!(callbacks.load(Ordering::SeqCst), 0);
-        assert_eq!(take_notes().await, ["taken"]);
+    }
+    assert_eq!(take_notes().await, ["taken"], "{driver}");
+}
+
+/// A nested rollback leaves its savepoint on the server. A later failed save
+/// must not return to it, which would store "after" without "middle".
+async fn failed_save_after_a_recovered_one(driver: &'static str, strict: bool) {
+    run(&insert("taken")).await;
+    let result = Orm::transaction(|_| {
+        Box::pin(async {
+            run(&insert("before")).await;
+            assert!(note("taken").save().await.is_err());
+            run(&insert("middle")).await;
+            assert!(Orm::raw(insert("taken")).execute().await.is_err());
+            let saved = note("saved").save().await;
+            let after = Orm::raw(insert("after")).execute().await;
+            Ok::<_, Error>((saved.is_ok(), after.is_ok()))
+        })
+    })
+    .await;
+    let stored = take_notes().await;
+    if driver == "postgres" {
+        assert_eq!(stored, ["taken"], "strict {strict}: {result:?}");
+        if strict {
+            assert_discarded(result, "constraint `");
+        } else {
+            assert_eq!(result.ok(), Some((false, false)));
+        }
+    } else {
+        assert_eq!(result.ok(), Some((true, true)), "{driver}");
+        assert_eq!(stored, ["after", "before", "middle", "saved", "taken"]);
     }
 }
 
@@ -259,29 +313,175 @@ async fn lock_wait_timeout_keeps_the_transaction() {
     assert_eq!(take_notes().await, ["after", "before"]);
 }
 
-async fn own_transaction_control(driver: &str) {
-    let mut statements = vec!["ROLLBACK", "commit;", "/* done */ COMMIT"];
-    if driver == "mysql" {
-        statements.extend(["BEGIN", "START TRANSACTION"]);
+/// A closure that handles an error itself: a duplicate mapped to a value, and
+/// an optional read whose table does not exist.
+async fn handle_a_duplicate() -> Result<&'static str, Error> {
+    Orm::transaction(|_| {
+        Box::pin(async {
+            match Orm::raw(insert("taken")).execute().await {
+                Ok(_) => Ok("inserted"),
+                Err(Error::UniqueViolation { .. }) => Ok("already there"),
+                Err(error) => Err(error),
+            }
+        })
+    })
+    .await
+}
+
+async fn ignore_an_optional_read() -> Result<(i64, bool), Error> {
+    Orm::transaction(|_| {
+        Box::pin(async {
+            let count = ContractEndedNote::query().count().await?;
+            let optional = Orm::raw("SELECT id FROM contract_missing_table")
+                .map_to::<(i32,)>()
+                .await;
+            Ok((count, optional.is_ok()))
+        })
+    })
+    .await
+}
+
+/// Counts the ORM's warnings on this thread until the guard drops.
+#[derive(Clone, Default)]
+struct Warnings(Arc<AtomicUsize>);
+
+impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for Warnings {
+    fn on_event(&self, event: &tracing::Event<'_>, _: tracing_subscriber::layer::Context<'_, S>) {
+        let metadata = event.metadata();
+        if *metadata.level() == tracing::Level::WARN && metadata.target() == "rullst_orm" {
+            self.0.fetch_add(1, Ordering::SeqCst);
+        }
     }
-    for sql in statements {
-        let refused = Orm::transaction(move |_| {
+}
+
+impl Warnings {
+    fn watch() -> (Self, tracing::subscriber::DefaultGuard) {
+        use tracing_subscriber::prelude::*;
+        let warnings = Self::default();
+        let guard =
+            tracing::subscriber::set_default(tracing_subscriber::registry().with(warnings.clone()));
+        (warnings, guard)
+    }
+
+    fn take(&self) -> usize {
+        self.0.swap(0, Ordering::SeqCst)
+    }
+}
+
+async fn handled_postgres_errors_keep_the_13_0_result(driver: &str) {
+    let (warnings, _guard) = Warnings::watch();
+    let expected = usize::from(driver == "postgres");
+    run(&insert("taken")).await;
+    assert_eq!(
+        handle_a_duplicate().await.ok(),
+        Some("already there"),
+        "{driver}"
+    );
+    assert_eq!(warnings.take(), expected, "{driver}");
+    assert_eq!(
+        ignore_an_optional_read().await.ok(),
+        Some((1, false)),
+        "{driver}"
+    );
+    assert_eq!(warnings.take(), expected, "{driver}");
+    assert_eq!(take_notes().await, ["taken"]);
+}
+
+async fn strict_transactions_report_handled_postgres_errors(driver: &str) {
+    run(&insert("taken")).await;
+    let duplicate = handle_a_duplicate().await;
+    let read = ignore_an_optional_read().await;
+    if driver == "postgres" {
+        assert_discarded(duplicate, "constraint `");
+        assert_discarded(read, "SQLSTATE 42P01");
+    } else {
+        assert_eq!(duplicate.ok(), Some("already there"), "{driver}");
+        assert_eq!(read.ok(), Some((1, false)), "{driver}");
+    }
+    assert_eq!(take_notes().await, ["taken"]);
+}
+
+/// Without strict transactions the application's own statement decides, as in
+/// 13.0, where SQLite's final commit then finds no transaction.
+async fn own_transaction_control_keeps_the_13_0_result(driver: &'static str) {
+    let mut cases: Vec<(&'static str, &[&str])> =
+        vec![("ROLLBACK", &["after"]), ("COMMIT", &["after", "before"])];
+    if driver != "sqlite" {
+        cases.push(("COMMIT AND CHAIN", &["after", "before"]));
+        cases.push(("ROLLBACK AND CHAIN", &["after"]));
+    }
+    let (warnings, _guard) = Warnings::watch();
+    for (sql, stored) in cases {
+        let result = Orm::transaction(move |_| {
             Box::pin(async move {
                 run(&insert("before")).await;
                 Orm::raw(sql).execute().await?;
+                // An error of the application's own work is not judged.
+                assert!(
+                    Orm::raw("SELECT nope FROM contract_ended_rows")
+                        .execute()
+                        .await
+                        .is_err()
+                );
+                if driver == "postgres" && sql.ends_with("CHAIN") {
+                    run("ROLLBACK AND CHAIN").await;
+                }
                 run(&insert("after")).await;
                 Ok::<_, Error>(())
             })
         })
         .await;
-        assert!(
-            matches!(&refused, Err(Error::Validation(message)) if message.contains("Orm::transaction")),
-            "{driver} {sql}: {refused:?}"
-        );
-        assert_eq!(take_notes().await, Vec::<String>::new(), "{driver} {sql}");
+        if driver == "sqlite" {
+            assert!(
+                matches!(&result, Err(Error::DatabaseError(message)) if message.contains("cannot commit")),
+                "{sql}: {result:?}"
+            );
+        } else {
+            result.unwrap_or_else(|error| panic!("{driver} {sql}: {error}"));
+        }
+        assert_eq!(warnings.take(), 1, "one warning for each transaction");
+        assert_eq!(take_notes().await, stored, "{driver} {sql}");
     }
-    // Savepoints of the application's own stay available, except that MySQL
-    // (not MariaDB) cannot prepare the statement, which is its own answer.
+}
+
+async fn own_transaction_control_is_refused(driver: &'static str) {
+    let mut statements = vec!["ROLLBACK", "commit;", "/* done */ COMMIT"];
+    match driver {
+        "mysql" => statements.extend([
+            "BEGIN",
+            "START TRANSACTION",
+            "COMMIT AND CHAIN",
+            "# note\nCOMMIT",
+            "/*! COMMIT */",
+        ]),
+        "postgres" => statements.extend(["ROLLBACK AND CHAIN", "/* a /* b */ c */ COMMIT"]),
+        _ => statements.push("SELECT 1; COMMIT"),
+    }
+    let refused = |result: &Result<(), Error>| matches!(result, Err(Error::Validation(message)) if message.contains("Orm::transaction"));
+    for sql in statements {
+        for ignored in [false, true] {
+            let result = Orm::transaction(move |_| {
+                Box::pin(async move {
+                    run(&insert("before")).await;
+                    let control = Orm::raw(sql).execute().await;
+                    if !ignored {
+                        control?;
+                    }
+                    assert!(Orm::raw(insert("after")).execute().await.is_err());
+                    Ok::<_, Error>(())
+                })
+            })
+            .await;
+            assert!(refused(&result), "{driver} {sql} {ignored}: {result:?}");
+            // An ignored ROLLBACK never turns into a commit.
+            assert_eq!(take_notes().await, Vec::<String>::new(), "{driver} {sql}");
+        }
+    }
+}
+
+/// Savepoints of the application's own stay available, except that MySQL (not
+/// MariaDB) cannot prepare the statement, which is its own answer.
+async fn savepoints_stay_available() {
     Orm::transaction(|_| {
         Box::pin(async move {
             if let Err(error) = Orm::raw("SAVEPOINT mine").execute().await {
@@ -301,6 +501,95 @@ async fn own_transaction_control(driver: &str) {
     .await
     .expect("application savepoint");
     assert_eq!(take_notes().await, ["kept"]);
+}
+
+/// A save that has nothing to send returns, also while the closure holds the
+/// shared handle after a failed statement on it.
+async fn clean_save_never_waits_for_a_held_handle(driver: &str) {
+    run(&insert("clean")).await;
+    let result = tokio::time::timeout(
+        Duration::from_secs(20),
+        Orm::transaction(|handle| {
+            Box::pin(async move {
+                let mut stored = ContractEndedNote::query()
+                    .first()
+                    .await?
+                    .ok_or(Error::RecordNotFound)?;
+                let mut held = handle.lock().await;
+                let transaction = held.as_mut().ok_or(Error::RecordNotFound)?;
+                // An HY000 error on MySQL and MariaDB: `n` has no default.
+                let failing = if Orm::driver()? == "mysql" {
+                    "INSERT INTO contract_ended_rows (id) VALUES (900)"
+                } else {
+                    "SELECT nope FROM contract_ended_rows"
+                };
+                let failed = sqlx::raw_sql(failing).execute(&mut **transaction).await;
+                assert!(failed.map_err(Error::from).is_err());
+                stored.save().await?;
+                drop(held);
+                // Undoes PostgreSQL's failed statement.
+                Err::<(), _>(Error::Internal("done".to_string()))
+            })
+        }),
+    )
+    .await
+    .unwrap_or_else(|_| panic!("{driver}: a clean save waited for the held handle"));
+    assert!(
+        matches!(&result, Err(Error::Internal(message)) if message == "done"),
+        "{result:?}"
+    );
+    assert_eq!(take_notes().await, ["clean"]);
+}
+
+/// A trigger may signal the deadlock's SQLSTATE 40001; InnoDB then undoes only
+/// the statement.
+async fn signalled_deadlock_state_keeps_the_transaction() {
+    let pool = Orm::pool().expect("pool");
+    sqlx::raw_sql(
+        "CREATE TRIGGER contract_ended_signal BEFORE UPDATE ON contract_ended_notes \
+         FOR EACH ROW SIGNAL SQLSTATE '40001' SET MESSAGE_TEXT = 'refused'",
+    )
+    .execute(pool)
+    .await
+    .expect("create trigger");
+    let result = Orm::transaction(|_| {
+        Box::pin(async {
+            run(&insert("before")).await;
+            let signalled = Orm::raw("UPDATE contract_ended_notes SET body = 'changed'")
+                .execute()
+                .await;
+            assert!(signalled.is_err(), "{signalled:?}");
+            run(&insert("after")).await;
+            Ok::<_, Error>(())
+        })
+    })
+    .await;
+    sqlx::raw_sql("DROP TRIGGER contract_ended_signal")
+        .execute(pool)
+        .await
+        .expect("drop trigger");
+    result.expect("commit after a signalled error");
+    assert_eq!(take_notes().await, ["after", "before"]);
+}
+
+/// MariaDB's `BEGIN NOT ATOMIC` opens a block; MySQL has no such statement.
+async fn compound_statement_is_not_transaction_control() {
+    Orm::transaction(|_| {
+        Box::pin(async {
+            run(&insert("before")).await;
+            let compound = Orm::raw("BEGIN NOT ATOMIC SELECT 1; END").execute().await;
+            if let Err(error) = compound {
+                assert!(
+                    matches!(&error, Error::DatabaseError(message) if message.contains("1064")),
+                    "{error:?}"
+                );
+            }
+            Ok::<_, Error>(())
+        })
+    })
+    .await
+    .expect("commit after a compound statement");
+    assert_eq!(take_notes().await, ["before"]);
 }
 
 /// `tokio::spawn` starts a task without the caller's transaction: its writes
