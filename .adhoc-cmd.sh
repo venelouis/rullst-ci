@@ -1,0 +1,1 @@
+cargo fmt --manifest-path site/Cargo.toml -- --check && echo fmt-ok; cargo build --locked --manifest-path site/Cargo.toml 2>&1 | tail -1; pip install -q markdown pyyaml 2>/dev/null || true; python3 .github/validate-site.py 2>&1 | tail -4
