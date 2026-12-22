@@ -1,0 +1,1 @@
+cargo test -p rullst-studio --no-default-features --features local --lib 2>&1 | grep -E 'test result|FAILED|panicked|^error' || true; cargo test -p rullst-studio --all-features --lib 2>&1 | grep -E 'test result|FAILED|panicked|^error' || true; cargo test -p rullst-core --all-features --lib storage:: 2>&1 | grep -E 'test result|FAILED|panicked|^error' || true
