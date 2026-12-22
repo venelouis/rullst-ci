@@ -1,0 +1,1 @@
+set -o pipefail; cargo clippy --workspace --all-features --all-targets -- -D warnings 2>&1 | tail -40 && cargo test -p cargo-rullst --lib -- generators::rustfmt 2>&1 | tail -30 && cargo test -p rullst-core -p rullst-macros -p rullst-mail --all-features --lib --test memoize_functions --test memoize_expansion --test closed_stdout 2>&1 | grep -v "ok$" | tail -30
