@@ -5,6 +5,7 @@ use futures::future::BoxFuture;
 use super::Orm;
 use super::savepoint::{self, ManagedSavepoint, SharedTransaction};
 use crate::post_commit::PostCommitScope;
+use crate::transaction_health::Health;
 
 impl Orm {
     /// Opens a transaction under a secret-free tracing span.
@@ -43,6 +44,24 @@ impl Orm {
     /// example by a nested future cancelled while another operation held the
     /// connection, makes the enclosing level fail closed: the managed
     /// transaction then rolls back and returns an error instead of committing.
+    ///
+    /// The transaction belongs to the task that runs the closure. Work started
+    /// with `tokio::spawn` (or on another thread) does not inherit it: its
+    /// statements commit on their own, even when this call rolls back. Run
+    /// concurrent work of one transaction with `tokio::join!`, and start code
+    /// that must be part of a transaction with
+    /// [`Orm::ensure_in_transaction`], which fails there.
+    ///
+    /// The database can end the whole transaction because one statement
+    /// failed: MySQL/MariaDB for a deadlock, SQLite for `ON CONFLICT
+    /// ROLLBACK`, PostgreSQL (which then refuses every statement) for any
+    /// error. A closure that ignores such an error cannot go on: later ORM
+    /// calls and the final commit return an error, and nothing is stored.
+    /// `Orm::raw` refuses `COMMIT`, `ROLLBACK` and, on MySQL/MariaDB, `BEGIN`
+    /// inside the closure. Other statements that commit implicitly, such as
+    /// DDL on MySQL/MariaDB, and errors of statements run with SQLx on the
+    /// shared handle that are never converted to [`crate::Error`], are not
+    /// detected.
     ///
     /// The returned future is `Send` when `R` and `E` are, so the call can be
     /// nested in another transaction closure or run in a spawned task.
@@ -119,6 +138,7 @@ impl Orm {
     {
         Self::record_driver();
         crate::__transaction_access::ensure_allowed()?;
+        crate::__transaction_access::ensure_open().await?;
         // Lock-holding steps run in non-generic boxed futures: a generic
         // future that awaits a borrowed lock is rejected by rustc as "Send is
         // not general enough", which would forbid nesting this call.
@@ -137,6 +157,7 @@ impl Orm {
         };
 
         let post_commit = PostCommitScope::new();
+        let health = Health::default();
         // Each closure runs as a level whose own nested calls take turns.
         let closure = savepoint::run_level(transaction.clone(), f(transaction.clone()));
         let result = match savepoint {
@@ -144,19 +165,36 @@ impl Orm {
             Some(_) => post_commit.scope(closure).await,
             None => {
                 post_commit
-                    .scope(crate::CURRENT_TX.scope(transaction.clone(), closure))
+                    .scope(health.scope(crate::CURRENT_TX.scope(transaction.clone(), closure)))
                     .await
             }
         };
         let failure = result.as_ref().err().map(ToString::to_string);
         let finished = match savepoint {
             Some(savepoint) => finish_savepoint(savepoint, post_commit, failure).await,
-            None => finish_transaction(transaction, post_commit, failure).await,
+            None => finish_transaction(transaction, post_commit, health, failure).await,
         };
         // A failed commit, release or rollback replaces the closure's result;
         // otherwise the closure's own value or error reaches the caller.
         finished?;
         result
+    }
+
+    /// Fails with [`Error::Validation`](crate::Error::Validation) unless this
+    /// task runs inside [`Orm::transaction`] (or a `#[rullst_orm::test]`
+    /// sandbox), whose rollback also undoes the ORM calls that follow.
+    ///
+    /// Call it first in code that must be atomic with its caller: it turns a
+    /// missing transaction, or one lost through `tokio::spawn`, into an error
+    /// instead of writes that commit on their own. It sends no statement.
+    pub fn ensure_in_transaction() -> Result<(), crate::Error> {
+        if crate::__transaction_access::in_managed_transaction() {
+            return Ok(());
+        }
+        Err(crate::Error::Validation(
+            "this code must run inside Orm::transaction, but no managed transaction is active on this task; a task started with tokio::spawn does not inherit its caller's transaction"
+                .to_string(),
+        ))
     }
 
     fn record_driver() {
@@ -177,6 +215,7 @@ fn record_outcome(outcome: &'static str) {
 fn finish_transaction(
     transaction: SharedTransaction,
     post_commit: PostCommitScope,
+    health: Health,
     failure: Option<String>,
 ) -> BoxFuture<'static, Result<(), crate::Error>> {
     Box::pin(async move {
@@ -192,6 +231,17 @@ fn finish_transaction(
                 "managed transaction ownership was removed before automatic {action}"
             )));
         };
+        // Committing a transaction the database already rolled back can
+        // succeed without storing anything.
+        if failure.is_none()
+            && let Err(error) = health.verify(&mut owned, Orm::driver()?, true).await
+        {
+            // Dropping `owned` queues the rollback, which ends PostgreSQL's
+            // aborted transaction and does nothing on the other servers.
+            drop(owned);
+            record_outcome("rolled_back_by_database");
+            return Err(error);
+        }
         // SQLx commits or rolls back only the innermost open level, so a
         // savepoint left open would return the connection to the pool inside
         // the transaction. Its partial work is discarded, never committed.

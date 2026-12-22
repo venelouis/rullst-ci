@@ -1,0 +1,1 @@
+set +e; r=0; python3 .github/public-api.py --check rullst-orm || r=1; cargo test -p rullst-orm --features drivers-all --test matrix_mysql --test matrix_mariadb --no-fail-fast || r=1; cargo test -p rullst-orm-macros --all-features || r=1; cargo clippy -p rullst-orm-macros -p rullst-orm --all-features --all-targets -- -D warnings || r=1; exit $r
