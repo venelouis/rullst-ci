@@ -462,3 +462,7 @@ impl MailDriver for SmtpDriver {
         ))
     }
 }
+
+#[cfg(all(test, feature = "mail-smtp"))]
+#[path = "smtp/raw_probe.rs"]
+mod raw_probe;
