@@ -1,0 +1,1 @@
+cargo test -p rullst-mail --all-features 2>&1 | grep -v "^test .* ok$" | tail -50; cargo clippy -p rullst-mail --all-features --all-targets -- -D warnings; cargo clippy -p rullst-mail -- -D warnings; for i in $(seq 10); do cargo test -q -p rullst-mail --all-features --lib reuse 2>&1 | grep "test result\|panicked"; done
