@@ -1,0 +1,1 @@
+export TMPDIR=$RUNNER_TEMP MUTANTS_PR_BASE=e77932254af7ba5b9a35d982d3cefd4a03740545; cargo install cargo-mutants@27.1.0 --locked -q; cargo install cargo-semver-checks --locked -q; bash .github/check-semver.sh rullst-ai || echo SEMVER-FAILED; bash .github/mutants-pr.sh list | jq -s "map(length)|add"; bash .github/mutants-pr.sh run 0/1; cat mutants.out/*.txt
