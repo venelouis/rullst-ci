@@ -1,0 +1,1 @@
+set +e; r=0; cargo test -p rullst-core --lib security::pii 2>&1 | grep -E "FAILED|panicked|left|right|test result" ; cargo test -p rullst-nexus --test masked_forms 2>&1 | tail -70 || r=1; cargo clippy -p rullst-core -p rullst-nexus --all-features --all-targets -- -D warnings || r=1; exit $r
