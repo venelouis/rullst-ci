@@ -1,0 +1,1 @@
+set -o pipefail; cargo test --locked --no-fail-fast -p rullst-mail -p rullst-ai -p rullst-messaging -p rullst-security --all-features --lib --tests > o 2>&1; r=$?; grep -E "FAILED|panicked at|^error" -A3 o | head -30; grep -c "test result: ok" o; exit $r
