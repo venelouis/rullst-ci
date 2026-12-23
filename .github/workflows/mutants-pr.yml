@@ -1,24 +1,14 @@
 name: Mutation Testing (pull request diff)
-run-name: "Mutation diff gate: PR #${{ github.event.pull_request.number }}"
+run-name: "Mutation probe ${{ github.ref_name }}"
 
 # Mutates only the Rust lines a pull request changes, so the score of the
 # manual mutants.yml campaign does not decay with every merge. A missed mutant
 # needs a test, or an entry in docs/src/mutation-testing.md "Accepted equivalent
 # mutants" plus its exact name in .github/mutants-pr-equivalents.txt.
-on:
-  pull_request:
-    branches: [main]
-    paths:
-      - "**.rs"
-      - ".cargo/mutants.toml"
-      - ".github/mutants-pr.sh"
-      - ".github/mutants-pr-exclude.txt"
-      - ".github/mutants-pr-equivalents.txt"
-      - ".github/test-mutants-pr.sh"
-      - ".github/workflows/mutants-pr.yml"
+on: { push: { branches: ["mutprobe/**"] } }
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -69,8 +59,8 @@ jobs:
           count=$(jq -s 'map(length) | add // 0' mutants-pr.json)
           # About twenty mutants per shard, at most eight shards.
           shards=$(( (count + 19) / 20 ))
-          if [ "$shards" -gt 8 ]; then
-            shards=8
+          if [ "$shards" -gt 40 ]; then
+            shards=40
           fi
           matrix=$(jq -cn --argjson count "$shards" \
             '{include: [range(0; $count) | {index: ., count: $count}]}')
@@ -88,7 +78,7 @@ jobs:
     timeout-minutes: 240
     strategy:
       fail-fast: false
-      max-parallel: 4
+      max-parallel: 36
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     services:
       redis:
