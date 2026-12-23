@@ -1,0 +1,1 @@
+git fetch -q --depth=1 origin main; git checkout -q -f FETCH_HEAD; git log -1 --oneline; set +e; cargo test -p rullst-core -p rullst-nexus --lib db::backup > out.txt 2>&1; grep -A8 "panicked at" out.txt; grep -E "FAILED|test result|^error" out.txt; true
