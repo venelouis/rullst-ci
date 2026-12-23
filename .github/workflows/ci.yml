@@ -1001,7 +1001,9 @@ jobs:
         if: steps.selection.outputs.run == 'true'
         env:
           ENGINE: ${{ matrix.engine }}
-        run: python3 .github/check-vm-deploy.py --engine "$ENGINE" --packages target/package
+        run: |
+          sudo python3 -m http.server 443 --bind 127.0.0.2 > /dev/null 2>&1 &
+          sleep 2; python3 .github/check-vm-deploy.py --engine "$ENGINE" --packages target/package
 
   first-hour:
     name: First-hour documentation
