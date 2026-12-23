@@ -1,0 +1,1 @@
+git checkout b8709104e -- cargo-rullst/src/generators/chat.rs || { git fetch -q --deepen 50 && git checkout b8709104e -- cargo-rullst/src/generators/chat.rs; }; cargo fetch --locked; cargo test --locked -p cargo-rullst --features maintainer-tools --test chat_scaffold_cli || echo OLD-CONTRACT-FAILED
