@@ -1,0 +1,1 @@
+python3 -m venv v && v/bin/pip -q install pymysql cryptography; docker run -d --name mydb -e MYSQL_ROOT_PASSWORD=root -p 3401:3306 mysql:8.0 2>&1 | tail -1; for i in $(seq 60); do docker logs mydb 2>&1 | grep -q "ready for connections.*port: 3306" && break; sleep 1; done; sleep 2; v/bin/python stuck.py 3401 50 40 5 p join
