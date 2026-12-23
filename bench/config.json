@@ -1,5 +1,5 @@
 {
-  "baseline": "axum",
+  "baseline": "rullst",
   "server": {"port": 8080, "cpus": 2, "memory": "2g", "pool_size": 16, "settle_s": 5, "cooldown_s": 2, "recovery_s": 10},
   "min_runner_cpus": 4,
   "load_generator": {

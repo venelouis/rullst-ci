@@ -1,0 +1,6 @@
+# As `cargo rullst new` 13.1.0-rc.1 writes it, without its `[database]`
+# section: `main` initializes the pool from DATABASE_URL, which the harness
+# sets, before `Server` starts, and `Server` keeps that pool.
+[app]
+# Opt in to Rullst 13.1 safer defaults (release builds require RULLST_ENV).
+behavior = "13.1"

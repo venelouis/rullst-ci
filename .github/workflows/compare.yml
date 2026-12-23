@@ -1,0 +1,16 @@
+name: Compare rc.1 with the candidate
+on: { push: { branches: ["bench-compare/**"] } }
+permissions: { contents: read }
+jobs:
+  measure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    strategy: { fail-fast: false, matrix: { job: [1, 2, 3, 4, 5, 6] } }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { persist-credentials: false }
+      - run: echo "WRK=$(bench/install-loadgen.sh "$RUNNER_TEMP/bin")" >> "$GITHUB_ENV"
+      - run: python3 bench/harness.py run --framework rullst-next --job ${{ matrix.job }} --rounds 5 --out job-results/next-job${{ matrix.job }}.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with: { name: "job-${{ matrix.job }}", path: job-results/, retention-days: 30 }
