@@ -1,0 +1,1 @@
+curl -sL https://github.com/obi1kenobi/cargo-semver-checks/releases/latest/download/cargo-semver-checks-x86_64-unknown-linux-gnu.tar.gz | tar xz -C ~/.cargo/bin; bash .github/check-semver.sh rullst-nexus; bash .github/check-semver.sh rullst-core
