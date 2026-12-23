@@ -1,0 +1,1 @@
+cargo test -p rullst-core --features orm,rullst-orm/drivers-all --lib db::backup 2>&1 | tail -90 || cargo test -p rullst-core -p rullst-nexus --lib db::backup 2>&1 | tail -60; cargo test -p rullst-core -p rullst-nexus --test startup_migrations 2>&1 | tail -20
