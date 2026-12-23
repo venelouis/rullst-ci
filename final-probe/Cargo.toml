@@ -1,0 +1,18 @@
+[workspace]
+[package]
+name = "final-probe"
+version = "0.0.0"
+edition = "2024"
+publish = false
+[lib]
+path = "lib.rs"
+[dev-dependencies]
+msg_old = { package = "rullst-messaging", version = "=13.0.0", features = ["sqlite"] }
+msg_new = { package = "rullst-messaging", path = "../rullst-messaging", features = ["sqlite"] }
+prv_old = { package = "rullst-privacy", version = "=13.0.0", features = ["sqlite"] }
+prv_new = { package = "rullst-privacy", path = "../rullst-privacy", features = ["sqlite"] }
+rullst-orm = { path = "../rullst-orm", features = ["strict-sqlite"] }
+sqlx = { version = "0.9.1", default-features = false, features = ["sqlite", "runtime-tokio"] }
+serde = { version = "1", features = ["derive"] }
+tokio = { version = "1", features = ["full"] }
+tempfile = "3"
