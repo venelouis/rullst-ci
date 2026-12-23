@@ -1,0 +1,1 @@
+mkdir -p /tmp/rev; export REV_DIR=/tmp/rev; cargo test -p rullst-nexus --test rev_form 2>&1 | grep -E "^test |^error|-->|panicked"; python3 .rev-browser.py /tmp/rev; cargo test -p rullst-nexus --test rev_form -- --nocapture 2>&1 | grep -E "^RES|^ROW|panicked|^test "; echo DONE
