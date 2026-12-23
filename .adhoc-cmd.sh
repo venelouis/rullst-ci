@@ -1,0 +1,1 @@
+cargo test -p rullst-nexus --test masked_forms && cargo test -p rullst-nexus --all-features --lib && echo PREFIX-RUN && git checkout HEAD^ -- rullst-nexus/src && (cargo test -p rullst-nexus --test masked_forms || true)
