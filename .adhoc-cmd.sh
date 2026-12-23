@@ -1,0 +1,1 @@
+set +e; cargo test -p rullst-core -p rullst-nexus --no-fail-fast > out.txt 2>&1; grep -E "\.\.\. FAILED|test result|^error|Running" out.txt; grep -A6 "panicked at" out.txt | grep -A6 "backup" | head -20; grep -E "^test (a_|an|as|full|part|prot|mask|security::pii::input)" out.txt; true
