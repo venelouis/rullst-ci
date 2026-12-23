@@ -1,0 +1,1 @@
+cargo test --locked -p rullst-core --features orm,drivers-all --lib db::backup -- --nocapture > /tmp/o 2>&1 || echo EXIT; grep -E "^test result|FAILED|panicked|^error|skipped: no" -A6 /tmp/o | head -40; true; cargo clippy --locked -p rullst-core --all-features --all-targets -- -D warnings 2>&1 | tail -2
