@@ -1,0 +1,1 @@
+cargo fmt --all --check | head -20; cargo test --locked -p rullst-core --all-features --lib > /tmp/o 2>&1 || true; grep -E "^test result|^error|panicked at rullst-core/src/security" -A4 /tmp/o | head -60; (cargo clippy --locked -p rullst-core --all-features --all-targets -- -D warnings 2>&1 | tail -3) || true; true
