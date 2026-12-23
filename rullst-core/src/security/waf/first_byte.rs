@@ -39,9 +39,42 @@ impl FirstByteIndex {
     }
 }
 
+/// For each byte, whether it is one of `bytes` or starts a word of `lists`.
+/// Built in a `const`.
+#[cfg_attr(mutants, mutants::skip)]
+pub(super) const fn byte_set(bytes: &[u8], lists: &[&[&str]]) -> [bool; 256] {
+    let mut set = [false; 256];
+    let mut at = 0;
+    while at < bytes.len() {
+        set[bytes[at] as usize] = true;
+        at += 1;
+    }
+    let mut list = 0;
+    while list < lists.len() {
+        let mut word = 0;
+        while word < lists[list].len() {
+            if let [first, ..] = lists[list][word].as_bytes() {
+                set[*first as usize] = true;
+            }
+            word += 1;
+        }
+        list += 1;
+    }
+    set
+}
+
 #[cfg(test)]
 mod tests {
-    use super::FirstByteIndex;
+    use super::{FirstByteIndex, byte_set};
+
+    #[test]
+    fn a_set_holds_the_bytes_and_the_first_ones_of_the_words() {
+        const SET: [bool; 256] = byte_set(b"\0;", &[&["sh", "cat", ""], &["\u{e9}t"]]);
+        let held: Vec<u8> = (0..=u8::MAX)
+            .filter(|byte| SET[usize::from(*byte)])
+            .collect();
+        assert_eq!(held, [0, b';', b'c', b's', 0xc3]);
+    }
 
     const WORDS: FirstByteIndex = FirstByteIndex::of(&["sh", "cat", "", "sleep(", "s", "curl"]);
 
