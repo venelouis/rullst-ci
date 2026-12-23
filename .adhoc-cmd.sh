@@ -1,0 +1,1 @@
+cargo test --locked -p cargo-rullst > /tmp/o 2>&1; echo "EXIT $?"; grep -E "^test result|FAILED|panicked|^error" /tmp/o | sort | uniq -c | head -30; cargo clippy --locked -p cargo-rullst --all-features --all-targets -- -D warnings 2>&1 | tail -4
