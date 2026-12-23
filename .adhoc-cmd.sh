@@ -1,0 +1,1 @@
+cargo test -p rullst-nexus --no-default-features --test masked_forms 2>&1 | tail -22; cargo clippy -p rullst-nexus -p rullst-core --all-features --all-targets -- -D warnings 2>&1 | tail -3; cargo test -p rullst-core --lib pii 2>&1 | tail -4
