@@ -1,0 +1,1 @@
+cargo test --locked --no-fail-fast -p cargo-rullst --test '*' > /tmp/o 2>&1 || echo EXIT; grep -E "^test result|FAILED|panicked|^error|^  (left|right)|^failures" -A3 /tmp/o | grep -v "0 failed" | head -60; grep -c "^test result: ok" /tmp/o
