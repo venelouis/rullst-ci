@@ -1,0 +1,1 @@
+(python3 .github/public-api.py --check rullst-core rullst-nexus rullst-security rullst || (rustup toolchain install nightly-2026-08-21 --profile minimal && python3 .github/public-api.py --check rullst-core rullst-nexus rullst-security rullst))
