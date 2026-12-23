@@ -4,6 +4,7 @@
 
 #![allow(clippy::expect_used)]
 
+use super::super::commands::SHELL_COMMANDS;
 use super::super::context::tests::sleeps;
 use super::super::text::url_decode;
 use super::*;
@@ -15,9 +16,10 @@ use super::*;
 /// the scan does with them.
 mod reference {
     use super::super::super::additions::EVENT_HANDLERS;
+    use super::super::super::commands::{COMMAND_END, SHELL_COMMANDS};
     use super::super::{
-        COMMAND_END, EVENT_HANDLER_SUBSTRINGS, OPERATOR_WINDOW, Ruleset, SCHEMA_OBJECTS,
-        SHELL_COMMANDS, SQL_PROBES, XSS_SIGNATURES,
+        EVENT_HANDLER_SUBSTRINGS, OPERATOR_WINDOW, Ruleset, SCHEMA_OBJECTS, SQL_PROBES,
+        XSS_SIGNATURES,
     };
 
     pub(super) fn matches_signature(text: &[u8], rules: Ruleset) -> bool {

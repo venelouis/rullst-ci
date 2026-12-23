@@ -39,9 +39,69 @@ impl FirstByteIndex {
     }
 }
 
+/// Which of at most 32 prefixes, each of one byte or more, can start with two
+/// given bytes. Of a longer prefix only two bytes count, so a scan that asks
+/// here first looks at few places of a text, and misses none.
+pub(super) struct PrefixIndex {
+    first: [u32; 256],
+    second: [u32; 256],
+}
+
+impl PrefixIndex {
+    /// The index of the prefixes of all `lists`, bit `i` for the one at `i`.
+    /// Built in a `const`, where an empty prefix or more than 32 of them fail
+    /// to compile.
+    #[cfg_attr(mutants, mutants::skip)]
+    pub(super) const fn of(lists: &[&[&str]]) -> Self {
+        let mut index = Self {
+            first: [0; 256],
+            second: [0; 256],
+        };
+        let mut bit = 1_u32;
+        let mut list = 0;
+        while list < lists.len() {
+            let mut word = 0;
+            while word < lists[list].len() {
+                assert!(bit != 0);
+                let prefix = lists[list][word].as_bytes();
+                index.first[prefix[0] as usize] |= bit;
+                let mut byte = 0;
+                while byte < 256 {
+                    if prefix.len() == 1 || prefix[1] as usize == byte {
+                        index.second[byte] |= bit;
+                    }
+                    byte += 1;
+                }
+                bit <<= 1;
+                word += 1;
+            }
+            list += 1;
+        }
+        index
+    }
+
+    /// The prefixes that may start with these two bytes, one bit for each.
+    pub(super) fn starting_with(&self, first: u8, second: u8) -> u32 {
+        self.first[usize::from(first)] & self.second[usize::from(second)]
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::FirstByteIndex;
+    use super::{FirstByteIndex, PrefixIndex};
+
+    #[test]
+    fn two_bytes_select_the_prefixes_that_may_start_there() {
+        const INDEX: PrefixIndex = PrefixIndex::of(&[&["sleep", ";"], &["so", "\u{e9}"]]);
+        assert_eq!(INDEX.starting_with(b's', b'l'), 0b0001);
+        assert_eq!(INDEX.starting_with(b's', b'o'), 0b0100);
+        assert_eq!(INDEX.starting_with(b's', b's'), 0);
+        assert_eq!(INDEX.starting_with(b'l', b's'), 0);
+        for next in [0, b'l', b';', 0xff] {
+            assert_eq!(INDEX.starting_with(b';', next), 0b0010);
+        }
+        assert_eq!(INDEX.starting_with(0xc3, 0xa9), 0b1000);
+    }
 
     const WORDS: FirstByteIndex = FirstByteIndex::of(&["sh", "cat", "", "sleep(", "s", "curl"]);
 
