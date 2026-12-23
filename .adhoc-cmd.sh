@@ -1,0 +1,1 @@
+cargo test --locked -p rullst-studio --test nl_sql_flow_mysql --test nl_sql_flow_mariadb --no-run 2>&1 | tail -3; for i in 1 2 3 4; do cargo test --locked -p rullst-studio --test nl_sql_flow_mysql --test nl_sql_flow_mariadb -- --test-threads=1 2>&1 | grep -E "^test |test result|panicked|still runs" ; done | tee o; ! grep -q FAILED o
