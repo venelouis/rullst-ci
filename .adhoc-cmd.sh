@@ -1,0 +1,1 @@
+set +e; cd final-probe; for t in mixed orm; do cargo test --no-fail-fast --test $t -- --nocapture > /tmp/p 2>&1; echo "$t exit $?"; grep -E "^error|^MIX|^test |panicked|-->|left|right|result" -A3 /tmp/p | head -60; done; true
