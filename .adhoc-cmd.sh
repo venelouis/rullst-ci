@@ -1,0 +1,1 @@
+cargo test --locked -p rullst-mail --all-features --lib 2>&1 | grep -E "test result|FAILED|^error" -A3; cargo clippy --locked -p rullst-mail -p cargo-rullst -p rullst-core --all-features --all-targets -- -D warnings 2>&1 | tail -3; cargo test --locked -p cargo-rullst --lib 2>&1 | grep -E "test result|FAILED|^error"; set -o pipefail; cargo fmt --all -- --check
