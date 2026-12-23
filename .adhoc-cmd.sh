@@ -1,0 +1,1 @@
+cargo fmt --all -- --check; cargo clippy -p rullst-ai --all-features --all-targets -- -D warnings 2>&1 | tail -3; cargo test -p rullst-ai --all-features 2>&1 | grep -E "test result|FAILED|panicked"; cargo clippy -p rullst-ai --all-targets -- -D warnings 2>&1 | tail -1; RUSTDOCFLAGS="-D warnings" cargo doc -p rullst-ai --all-features --no-deps 2>&1 | tail -2
