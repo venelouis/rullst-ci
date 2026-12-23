@@ -1,0 +1,1 @@
+cargo fetch --locked 2>&1 | tail -1; cargo test --locked -p cargo-rullst --features maintainer-tools --test chat_scaffold_cli 2>&1 | tail -15; cargo test --locked -p cargo-rullst --features maintainer-tools --lib chat 2>&1 | tail -12
