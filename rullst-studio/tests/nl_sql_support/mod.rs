@@ -356,6 +356,13 @@ async fn mysql_stops_a_statement_studio_gave_up_on(app: &axum::Router) {
         if running == 0 {
             break;
         }
+        if std::time::Instant::now() >= give_up {
+            for q in ["SELECT GROUP_CONCAT(CONCAT_WS('|',id,command,time,state,info) SEPARATOR ' ## ') FROM information_schema.processlist",
+                      "SELECT GROUP_CONCAT(CONCAT_WS('=',variable_name,variable_value) SEPARATOR ' ') FROM performance_schema.global_status WHERE variable_name LIKE 'Max_execution_time%' OR variable_name IN ('Uptime','Aborted_clients')"] {
+                let r = sqlx::query_scalar::<_, String>(q).fetch_one(pool).await;
+                eprintln!("DIAG {r:?}");
+            }
+        }
         assert!(
             std::time::Instant::now() < give_up,
             "{version} still runs the statement Studio stopped waiting for"
