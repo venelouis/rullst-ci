@@ -1,0 +1,1 @@
+cargo bench --locked -p rullst-core --bench waf_bench -- --test 2>&1 | grep -E "Testing|Success|panicked|left|right|error"; cargo bench --locked -p rullst-core --bench security_baseline_bench -- --test 2>&1 | grep -cE "Success"; cargo clippy -p rullst-core --all-features --benches -- -D warnings 2>&1 | tail -1
