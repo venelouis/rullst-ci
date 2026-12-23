@@ -1,0 +1,1 @@
+cargo test --locked -p rullst-ai --lib > /tmp/o 2>&1 || echo EXIT; grep -E '^test result|FAILED|panicked|^error' /tmp/o; cargo clippy --locked -p rullst-ai --all-features --all-targets -- -D warnings 2>&1 | tail -3
