@@ -1,0 +1,1 @@
+git fetch -q --depth 1 https://github.com/Rullst/Rullst refs/tags/v13.0.0:refs/tags/v13.0.0; cargo install cargo-semver-checks --version 0.52.0 --locked -q; sudo apt-get install -yq jq ripgrep >/dev/null; bash .github/check-semver.sh rullst-privacy; cargo test -p rullst-privacy --all-features age_assurance 2>&1 | grep "test result"
