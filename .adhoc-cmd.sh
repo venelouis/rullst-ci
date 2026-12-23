@@ -1,0 +1,1 @@
+cargo test --locked -p rullst-ai --all-features --lib --tests -- --skip mariadb --skip mysql --skip postgres; cargo fetch --locked; cargo test --locked -p cargo-rullst --features maintainer-tools --test chat_scaffold_cli
