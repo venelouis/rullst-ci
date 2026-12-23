@@ -1,0 +1,1 @@
+set +e; for p in "rullst-orm-macros" "rullst-studio" "rullst-nexus"; do RULLST_REQUIRE_TESTCONTAINERS=1 cargo test -p $p --all-features --no-fail-fast > /tmp/m 2>&1; echo "$p exit $?"; grep -aE "FAILED|panicked|^error|skipping" /tmp/m | head -20; grep -a "^test result" /tmp/m | awk "{p+=\$4;f+=\$6;i+=\$8} END{print p\" passed \"f\" failed \"i\" ignored\"}"; done; true
