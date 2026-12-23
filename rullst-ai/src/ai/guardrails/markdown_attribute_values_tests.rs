@@ -282,3 +282,21 @@ fn time_grows_with_the_length_of_the_text() {
         assert!(long < 9 * short, "shape {index}: {short:?}, then {long:?}");
     }
 }
+
+#[test]
+fn measure_growth_probe() {
+    for (name, unit) in [("shape4", "{:b="), ("shape5", "{\"\t"), ("shape7", ">{")] {
+        for power in 14..=20 {
+            let text = unit.repeat((1usize << power) / unit.len());
+            let mut runs: Vec<_> = (0..9)
+                .map(|_| {
+                    let started = std::time::Instant::now();
+                    std::hint::black_box(has_remote_attribute(&text));
+                    started.elapsed()
+                })
+                .collect();
+            runs.sort();
+            println!("PROBE {name} 2^{power} min {:?} median {:?} max {:?}", runs[0], runs[4], runs[8]);
+        }
+    }
+}
