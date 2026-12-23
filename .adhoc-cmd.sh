@@ -1,0 +1,1 @@
+cargo test -p rullst-core --all-features --lib db::backup 2>&1 | tail -6; cargo test -p rullst-core -p rullst-nexus --test startup_migrations --lib -- db::backup startup 2>&1 | grep -E "test result|FAILED|drive"
