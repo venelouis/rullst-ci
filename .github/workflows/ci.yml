@@ -1001,7 +1001,10 @@ jobs:
         if: steps.selection.outputs.run == 'true'
         env:
           ENGINE: ${{ matrix.engine }}
-        run: python3 .github/check-vm-deploy.py --engine "$ENGINE" --packages target/package
+        run: |
+          sudo bash -c 'last=; while sleep 1; do now=$(ss -Hanptu "sport = :443 or sport = :80" | sed "s/ \+/ /g" | sort); if [ "$now" != "$last" ]; then echo "$(date +%T) ${now:-free}"; last=$now; fi; done' > /tmp/ports.log 2>&1 &
+          rc=0; python3 .github/check-vm-deploy.py --engine "$ENGINE" --packages target/package || rc=$?
+          echo PORTS-BEGIN; cut -c1-300 /tmp/ports.log | head -150; echo PORTS-END; exit $rc
 
   first-hour:
     name: First-hour documentation
