@@ -409,3 +409,51 @@ async fn refusals_of_the_layers_inside_the_baseline_are_pinned() {
 
 #[path = "stack_vary_tests.rs"]
 mod vary;
+
+/// Reviewer check: the extension is present exactly when the page is masked,
+/// through nesting, fallbacks and both baseline behaviors.
+#[tokio::test]
+async fn rev_extension_equals_masking() {
+    use crate::config::BehaviorVersion;
+    use crate::security::PiiMasking;
+    let page = |masking: Option<axum::extract::Extension<PiiMasking>>| async move {
+        axum::response::Html(format!("{} ana.lima@example.com", masking.is_some()))
+    };
+    for environment in [
+        Environment::Development,
+        Environment::Test,
+        Environment::Staging,
+        Environment::Production,
+    ] {
+        for enabled in [true, false] {
+            for behavior in [BehaviorVersion::V13_0, BehaviorVersion::V13_1] {
+                let security = SecurityConfig {
+                    enable_pii_masking: enabled,
+                    ..SecurityConfig::default()
+                };
+                let inner = axum::Router::new().route("/x", axum::routing::get(page)).fallback(axum::routing::get(page));
+                let app = axum::Router::new()
+                    .nest("/nested", inner)
+                    .route("/", axum::routing::get(page))
+                    .fallback(axum::routing::get(page));
+                let app = crate::Server::new(crate::routing::Router::from(app))
+                    .into_static_app_with_behavior(security, environment, behavior)
+                    .unwrap();
+                for uri in ["/", "/nested/x", "/nested/none", "/none"] {
+                    let response = tower::ServiceExt::oneshot(app.clone(), axum::http::Request::get(uri).body(axum::body::Body::empty()).unwrap()).await.unwrap();
+                    let bytes = axum::body::to_bytes(response.into_body(), 1 << 20).await.unwrap();
+                    let text = String::from_utf8(bytes.to_vec()).unwrap();
+                    let masked = text.contains("a*******@example.com");
+                    let raw = text.contains("ana.lima@example.com");
+                    assert!(masked != raw, "{uri} {text}");
+                    assert_eq!(text.starts_with("true"), masked, "{environment:?} {enabled} {uri}: {text}");
+                    assert_eq!(
+                        masked,
+                        enabled && environment.requires_secure_defaults(),
+                        "{environment:?} {enabled} {uri}: {text}"
+                    );
+                }
+            }
+        }
+    }
+}
