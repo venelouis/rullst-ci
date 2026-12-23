@@ -1,0 +1,1 @@
+cargo test -p rullst --features full --test fg_review --test fg_tables -- --nocapture --test-threads=1 || cargo test -p rullst --all-features --test fg_review --test fg_tables -- --nocapture --test-threads=1; cargo test -p rullst-security --lib form_guard; cargo test -p rullst --all-features --doc crate_security
