@@ -6,27 +6,37 @@
 //! never matches: SQL keywords need injection syntax around them and a command
 //! name needs a preceding shell metacharacter, so "please select an option" or
 //! "curl the API" pass while `1 union select …` and `; curl http://x` do not.
-//! Every check scans the text once with bounded look-ahead.
+//! The text is scanned once. What the 13.1 rules read on from a place in it is
+//! paid from the budget of the `budget` module.
 //!
 //! That is what 13.0.0 checked, and it runs under every [`Ruleset`], except
 //! that since 13.1.0 `javascript:` and `sleep(` each have one context in
 //! which they are no signature (the `context` module). Under
 //! [`Ruleset::V13_1`] the text is also checked with the content of MySQL
 //! executable comments (`/*!50000 … */`) kept in place of the comment, and,
-//! when `&#` appears, after decoding numeric HTML character references of
-//! printable ASCII; `<svg`, four event-handler attributes followed by
-//! optional spaces and `=`, and forms of the delay and script-scheme
-//! signatures that 13.0.0 never matched (the `additions` module) are
-//! signatures as well. These additions refuse
-//! text 13.0.0 accepted, which is why `[app] behavior` selects them.
+//! when one appears, after decoding HTML character references of printable
+//! ASCII and whitespace; `<svg`, four event-handler attributes followed by
+//! optional spaces and `=`, and forms of the script scheme that 13.0.0 never
+//! matched (the `additions` module) are signatures as well, and so are
+//! function calls and word pairs whose parts whitespace, comments or quotes
+//! keep apart (the `calls` and `pairs` modules), `union` glued to a number and
+//! more statements (the `statements` module). These additions refuse text
+//! 13.0.0 accepted, which is why `[app] behavior` selects them.
+
+use std::cell::Cell;
 
 use super::Ruleset;
-use super::additions::{
-    event_handler_attr, pg_sleep_call, script_scheme, spaced_sleep_call, split_scheme_at, svg_tag,
-};
+use super::additions::{event_handler_attr, script_scheme, split_scheme_at, svg_tag};
+use super::budget::Budget;
+use super::calls::{needs_a_look, refused};
+use super::clause::is_glued_to_a_value;
+use super::collapse::{Comments, collapse, contains, needs_whitespace_collapse};
 use super::context::{script_scheme_at, sleep_probe};
-use super::entities::decode_ascii_html_entities;
+use super::entities::{Whitespace, decode_ascii_html_entities, has_reference};
 use super::first_byte::FirstByteIndex;
+use super::forms::forms_of;
+use super::pairs::{may_be_split, meets_comment};
+use super::parts::Sql;
 
 /// Cross-site scripting signatures, matched as substrings. `javascript:` is
 /// one too, where [`has_script_scheme`](super::context::has_script_scheme)
@@ -74,11 +84,11 @@ const SHELL_COMMANDS: &[&str] = &[
     "cmd",
 ];
 
-/// Bytes that may end a command name: the end of a shell word.
+/// Bytes that may end a command name.
 const COMMAND_END: &[u8] = b" ;|&`)<>$'\"";
 
 /// Objects a chained `drop`, `create` or `alter` statement names.
-const SCHEMA_OBJECTS: &[&str] = &[
+pub(super) const SCHEMA_OBJECTS: &[&str] = &[
     "table",
     "database",
     "schema",
@@ -93,26 +103,6 @@ const SCHEMA_OBJECTS: &[&str] = &[
 /// How many bytes after a quote-breaking `or`/`and` may hold a comparison.
 const OPERATOR_WINDOW: usize = 32;
 
-/// Whether collapsing whitespace in `bytes` would change anything (either a
-/// non-space ASCII whitespace byte or two consecutive spaces).
-#[cfg_attr(mutants, mutants::skip)]
-fn needs_whitespace_collapse(bytes: &[u8]) -> bool {
-    let mut prev_space = false;
-    for &byte in bytes {
-        if byte == b' ' {
-            if prev_space {
-                return true;
-            }
-            prev_space = true;
-        } else if byte.is_ascii_whitespace() {
-            return true;
-        } else {
-            prev_space = false;
-        }
-    }
-    false
-}
-
 /// Whether `bytes` contains `/*` so comment stripping could expose a split
 /// signature.
 #[cfg_attr(mutants, mutants::skip)]
@@ -122,56 +112,118 @@ fn may_contain_sql_comment(bytes: &[u8]) -> bool {
 
 /// Whether the decoded, lowercased `text` carries an injection signature
 /// of `rules`.
-pub(super) fn is_injection(text: &str, rules: Ruleset) -> bool {
+pub(super) fn is_injection(text: &str, rules: Ruleset, budget: &Budget) -> bool {
     let bytes = text.as_bytes();
-    let collapsed: std::borrow::Cow<'_, [u8]> = if needs_whitespace_collapse(bytes) {
-        std::borrow::Cow::Owned(collapse(bytes, Comments::Keep).0)
+    let collapsed: std::borrow::Cow<'_, [u8]> = if needs_whitespace_collapse(bytes, rules) {
+        std::borrow::Cow::Owned(collapse(bytes, Comments::Keep, rules).0)
     } else {
         std::borrow::Cow::Borrowed(bytes)
     };
     // This scan meets every `javascript:` of `text` and of the texts below;
     // its context is read in `text`, where a line break is not yet a space.
-    let mut scheme = false;
-    if scan(&collapsed, rules, &mut scheme) || (scheme && script_scheme(bytes, rules)) {
+    // So is what separates a function name from its parenthesis.
+    let mut seen = Seen::new(budget);
+    if scan(&collapsed, rules, &mut seen) || seen.confirmed_in(bytes, rules) {
         return true;
     }
     if may_contain_sql_comment(bytes) {
         // As 13.0.0: every closed comment separates what surrounds it, an
         // executable one included (`union/*!99999 x*/select`).
-        let (erased, executable_comment) = collapse(bytes, Comments::Erase);
+        let (erased, executable_comment) = collapse(bytes, Comments::Erase, rules);
         if erased.as_slice() != collapsed.as_ref() && matches_signature(&erased, rules) {
             return true;
         }
         // MySQL runs what an executable comment holds.
+        // The calls and pairs in one were judged above, read both ways.
         if executable_comment
             && rules.adds_13_1()
-            && matches_signature(&collapse(bytes, Comments::Unwrap).0, rules)
+            && matches_signature(&collapse(bytes, Comments::Unwrap, rules).0, rules)
         {
             return true;
         }
     }
-    if rules.adds_13_1() && contains(bytes, b"&#") {
-        let decoded = decode_ascii_html_entities(bytes);
-        let mut scheme = false;
+    if rules.adds_13_1() && has_reference(bytes) {
+        let collapsed = |text: &[u8]| collapse(text, Comments::Keep, rules).0;
+        let decoded = decode_ascii_html_entities(bytes, Whitespace::Decode);
+        let mut seen = Seen::new(budget);
         if decoded.as_slice() != bytes
-            && (scan(&collapse(&decoded, Comments::Keep).0, rules, &mut scheme)
-                || (scheme && script_scheme(&decoded, rules)))
+            && (scan(&collapsed(&decoded), rules, &mut seen) || seen.confirmed_in(&decoded, rules))
         {
             return true;
         }
+        // As 13.1.0-rc.1: the `;` of a `&tab;` may start a statement.
+        let kept = decode_ascii_html_entities(bytes, Whitespace::Keep);
+        let mut seen = Seen::without_forms(budget);
+        return kept != decoded
+            && (scan(&collapsed(&kept), rules, &mut seen)
+                || (seen.scheme && script_scheme(&kept, rules)));
     }
     false
 }
 
-/// [`scan`] of a text whose `javascript:` is judged in another one.
+/// What a [`scan`] met that only the text before collapsing can confirm.
+struct Seen<'a> {
+    budget: &'a Budget,
+    /// `javascript:`, or one that spaces or references may split.
+    scheme: bool,
+    /// The name of a function that a probe calls, and what may be its call.
+    function: bool,
+    /// The first word of a pair of the `pairs` module and a comment.
+    pair: bool,
+    /// Whether the forms of the `statements` module were judged in the text
+    /// with its comments, as each server reads them.
+    forms_judged: bool,
+}
+
+impl<'a> Seen<'a> {
+    fn new(budget: &'a Budget) -> Self {
+        Self {
+            budget,
+            scheme: false,
+            function: false,
+            pair: false,
+            forms_judged: false,
+        }
+    }
+
+    /// For a text whose statement forms are judged in another reading.
+    fn without_forms(budget: &'a Budget) -> Self {
+        Self {
+            forms_judged: true,
+            ..Self::new(budget)
+        }
+    }
+
+    fn confirmed_in(&self, text: &[u8], rules: Ruleset) -> bool {
+        (self.scheme && script_scheme(text, rules)) || self.calls_in(text)
+    }
+
+    fn calls_in(&self, text: &[u8]) -> bool {
+        (self.function || self.pair) && refused(text, self.pair, self.budget)
+    }
+
+    /// Records whether the 13.1 rules judge what stands at `at` in the text
+    /// before collapsing. One find is enough: the look is at the whole text.
+    fn note_function(&mut self, text: &[u8], at: usize, rules: Ruleset) {
+        self.function = self.function || (rules.adds_13_1() && needs_a_look(text, at));
+    }
+
+    /// As [`Self::note_function`], for a pair of words.
+    fn note_pair(&mut self, text: &[u8], at: usize, rules: Ruleset) {
+        self.pair = self.pair || (rules.adds_13_1() && may_be_split(text, at));
+    }
+}
+
+/// [`scan`] of a text whose `javascript:` and statement forms are judged in
+/// another one, the same with its comments.
 fn matches_signature(text: &[u8], rules: Ruleset) -> bool {
-    scan(text, rules, &mut false)
+    scan(text, rules, &mut Seen::without_forms(&Budget::of(0)))
 }
 
 /// One scan of `text`: at each offset, the substring signatures and the
-/// structures that start there. Sets `scheme` when it meets `javascript:`.
-fn scan(text: &[u8], rules: Ruleset, scheme: &mut bool) -> bool {
-    (0..text.len()).any(|at| substring_at(text, at) || structural_match(text, at, rules, scheme))
+/// structures that start there. Records in `seen` what needs another look.
+fn scan(text: &[u8], rules: Ruleset, seen: &mut Seen<'_>) -> bool {
+    (0..text.len()).any(|at| substring_at(text, at) || structural_match(text, at, rules, seen))
 }
 
 /// Whether one of [`XSS_SIGNATURES`] or [`SQL_PROBES`] starts at `at`; the
@@ -194,27 +246,47 @@ static SHELL_COMMAND_INDEX: FirstByteIndex = FirstByteIndex::of(SHELL_COMMANDS);
 const QUOTE_BREAKOUT_STARTS: &[u8] = b"-/#aox|&";
 
 /// The first bytes of the statements [`chains_statement`] recognises.
-const STATEMENT_VERB_STARTS: &[u8] = b"acdeistu";
+pub(super) const STATEMENT_VERB_STARTS: &[u8] = b"acdeimrstuvw";
 
-/// Checks the structures that start at `at`; `javascript:` only sets
-/// `scheme`, and so does, under the 13.1 rules, a `javascript:` that spaces
-/// or character references may split ([`split_scheme_at`]).
-fn structural_match(text: &[u8], at: usize, rules: Ruleset, scheme: &mut bool) -> bool {
-    match text[at] {
-        b'j' => {
-            *scheme |=
+/// Checks the structures that start at `at`. What only the text before
+/// collapsing can confirm is recorded in `seen`: `javascript:` and, under the
+/// 13.1 rules, one that spaces or character references may split
+/// ([`split_scheme_at`]) and what the `calls` and `pairs` modules judge.
+fn structural_match(text: &[u8], at: usize, rules: Ruleset, seen: &mut Seen<'_>) -> bool {
+    match (text[at], text.get(at + 1)) {
+        (b'j', _) => {
+            seen.scheme |=
                 script_scheme_at(text, at) || (rules.adds_13_1() && split_scheme_at(text, at));
             false
         }
-        b's' => sleep_probe(&text[at..]) || (rules.adds_13_1() && spaced_sleep_call(text, at)),
-        b'p' if rules.adds_13_1() => pg_sleep_call(&text[at..]),
-        b'\'' | b'"' => quote_breaks_out(text, at),
-        b';' => chains_statement(text, at + 1) || runs_command(text, at + 1),
-        b'|' | b'`' => runs_command(text, at + 1),
-        b'&' if text.get(at + 1) == Some(&b'&') => runs_command(text, at + 2),
-        b'$' if text.get(at + 1) == Some(&b'(') => runs_command(text, at + 2),
-        b'u' => (at == 0 || !is_word_byte(text[at - 1])) && unions_select(&text[at..]),
-        b'o' => {
+        (b's', Some(b'l')) => {
+            seen.note_function(text, at, rules);
+            sleep_probe(&text[at..])
+        }
+        (b'p' | b'b' | b'l' | b'u', Some(b'g' | b'e' | b'o' | b'&')) => {
+            seen.note_function(text, at, rules);
+            false
+        }
+        (b'i' | b'w', Some(b'n' | b'a')) => {
+            seen.note_pair(text, at, rules);
+            false
+        }
+        (b'\'' | b'"', _) => quote_breaks_out(text, at),
+        (b';', _) => {
+            seen.note_pair(text, at, rules);
+            chains_statement(text, at + 1, rules, seen) || runs_command(text, at + 1)
+        }
+        (b'|' | b'`', _) => runs_command(text, at + 1),
+        (b'&', Some(b'&')) => runs_command(text, at + 2),
+        (b'$', Some(b'(')) => runs_command(text, at + 2),
+        (b'u', Some(b'n')) => {
+            seen.note_pair(text, at, rules);
+            unions_select(&text[at..])
+                && (at == 0
+                    || !is_word_byte(text[at - 1])
+                    || (rules.adds_13_1() && is_glued_to_a_value(text, at)))
+        }
+        (b'o', _) => {
             let rest = &text[at..];
             EVENT_HANDLER_SUBSTRINGS
                 .iter()
@@ -223,100 +295,18 @@ fn structural_match(text: &[u8], at: usize, rules: Ruleset, scheme: &mut bool) -
                     && (at == 0 || !is_word_byte(text[at - 1]))
                     && event_handler_attr(rest))
         }
-        b'<' if rules.adds_13_1() => svg_tag(&text[at..]),
+        (b'<', _) if rules.adds_13_1() => svg_tag(&text[at..]),
         _ => false,
     }
 }
 
-/// What [`collapse`] does with a closed SQL comment (`/* … */`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Comments {
-    /// Comments stay as written.
-    Keep,
-    /// Each comment becomes one space, as in 13.0.0.
-    Erase,
-    /// As [`Comments::Erase`], except that a MySQL executable comment
-    /// (`/*!50000 … */`) becomes its content without the version digits,
-    /// between spaces, so a payload inside it stays visible.
-    Unwrap,
-}
-
-/// Collapses ASCII whitespace runs to one space and treats each closed
-/// `/* … */` comment as `comments` says. Also returns whether a closed
-/// comment was an executable one (`/*!`), when comments are not kept. Each
-/// step consumes input, so the output never exceeds the input.
-fn collapse(text: &[u8], comments: Comments) -> (Vec<u8>, bool) {
-    let mut out = Vec::with_capacity(text.len());
-    let mut unclosed_comment = false;
-    let mut executable_comment = false;
-    let mut rest = text;
-    while let [byte, tail @ ..] = rest {
-        if comments != Comments::Keep
-            && !unclosed_comment
-            && let Some(comment) = rest.strip_prefix(b"/*")
-        {
-            match find(comment, b"*/") {
-                Some(end) => {
-                    push_space(&mut out);
-                    if let Some(after_bang) = comment[..end].strip_prefix(b"!") {
-                        executable_comment = true;
-                        if comments == Comments::Unwrap {
-                            let version_digits = after_bang
-                                .iter()
-                                .take_while(|byte| byte.is_ascii_digit())
-                                .count();
-                            for &inner in &after_bang[version_digits..] {
-                                if inner.is_ascii_whitespace() {
-                                    push_space(&mut out);
-                                } else {
-                                    out.push(inner);
-                                }
-                            }
-                            push_space(&mut out);
-                        }
-                    }
-                    rest = comment.get(end + 2..).unwrap_or_default();
-                    continue;
-                }
-                // No later comment can close either: stop searching.
-                None => unclosed_comment = true,
-            }
-        }
-        if byte.is_ascii_whitespace() {
-            push_space(&mut out);
-        } else {
-            out.push(*byte);
-        }
-        rest = tail;
-    }
-    (out, executable_comment)
-}
-
-fn push_space(out: &mut Vec<u8>) {
-    if out.last() != Some(&b' ') {
-        out.push(b' ');
-    }
-}
-
-/// The offset of the first `needle` in `haystack`. The needle's length is a
-/// constant, so each window is compared in place rather than by a call.
-fn find<const N: usize>(haystack: &[u8], needle: &[u8; N]) -> Option<usize> {
-    haystack
-        .windows(N)
-        .position(|window| window == needle.as_slice())
-}
-
-fn contains<const N: usize>(haystack: &[u8], needle: &[u8; N]) -> bool {
-    find(haystack, needle).is_some()
-}
-
 /// Identifier bytes; non-ASCII bytes count so accented words stay whole.
-fn is_word_byte(byte: u8) -> bool {
+pub(super) fn is_word_byte(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || byte == b'_' || !byte.is_ascii()
 }
 
 /// The offset after the run of bytes from `at` that `include` accepts.
-fn run_end(text: &[u8], at: usize, include: impl Fn(u8) -> bool) -> usize {
+pub(super) fn run_end(text: &[u8], at: usize, include: impl Fn(u8) -> bool) -> usize {
     at + text.get(at..).map_or(0, |rest| {
         rest.iter().take_while(|byte| include(**byte)).count()
     })
@@ -345,12 +335,8 @@ fn then_any_word(text: &[u8], at: usize, words: &[&str]) -> Option<usize> {
 
 /// The offset after an identifier (letters, digits, `_` and `.`) at `at`.
 fn identifier_end(text: &[u8], at: usize) -> Option<usize> {
-    let length = text
-        .get(at..)?
-        .iter()
-        .take_while(|byte| is_word_byte(**byte) || **byte == b'.')
-        .count();
-    (length > 0).then_some(at + length)
+    let end = run_end(text, at, |byte| is_word_byte(byte) || byte == b'.');
+    (end > at).then_some(end)
 }
 
 /// `' or '1'='1`, `" or ""="`, `admin'--`, `admin'#`: a quote followed by a
@@ -375,52 +361,70 @@ fn quote_breaks_out(text: &[u8], quote: usize) -> bool {
         .or_else(|| (rest.starts_with(b"||") || rest.starts_with(b"&&")).then_some(at + 2));
     operator.is_some_and(|end| {
         let window = &text[end..text.len().min(end + OPERATOR_WINDOW)];
-        window
-            .iter()
-            .any(|byte| matches!(byte, b'=' | b'<' | b'>' | b'#'))
-            || contains(window, b"--")
-            || contains(window, b"like")
+        window.iter().enumerate().any(|(at, byte)| match byte {
+            b'=' | b'<' | b'>' | b'#' => true,
+            b'-' => window.get(at + 1) == Some(&b'-'),
+            b'l' => window[at..].starts_with(b"like"),
+            _ => false,
+        })
     })
+}
+
+/// The longest statement verb, and one byte to see that it ends there.
+const VERB_WINDOW: usize = 9;
+
+/// The word at `at` if a statement verb may be that long, and its end.
+pub(super) fn verb_at(text: &[u8], at: usize) -> (&[u8], usize) {
+    let rest = text.get(at..).unwrap_or_default();
+    let length = rest
+        .iter()
+        .take(VERB_WINDOW)
+        .take_while(|byte| is_word_byte(**byte))
+        .count();
+    (rest.get(..length).unwrap_or_default(), at + length)
 }
 
 /// `; drop table`, `; delete from`, `; select * …`: a second statement after
 /// a `;`, recognised by its verb and the clause that must follow it.
-fn chains_statement(text: &[u8], at: usize) -> bool {
+/// Under the 13.1 rules the forms of the `statements` module count too, and
+/// `seen` records whether a comment stands where one of them goes on.
+fn chains_statement(text: &[u8], at: usize, rules: Ruleset, seen: &mut Seen<'_>) -> bool {
     let at = skip_spaces(text, at);
-    if !text
-        .get(at)
-        .is_some_and(|byte| STATEMENT_VERB_STARTS.contains(byte))
-    {
+    // The 13.1 rules read a query in parentheses; it has no verb for 13.0.
+    let starts = |byte: &u8| STATEMENT_VERB_STARTS.contains(byte) || *byte == b'(';
+    if !text.get(at).is_some_and(starts) {
         return false;
     }
-    let verb = |word| word_at(text, at, word);
-    if let Some(end) = verb("drop")
-        .or_else(|| verb("create"))
-        .or_else(|| verb("alter"))
-    {
-        return then_any_word(text, end, SCHEMA_OBJECTS).is_some();
-    }
-    if let Some(end) = verb("truncate") {
-        return then_any_word(text, end, &["table"]).is_some();
-    }
-    if let Some(end) = verb("delete") {
-        return then_any_word(text, end, &["from"]).is_some();
-    }
-    if let Some(end) = verb("insert") {
-        return then_any_word(text, end, &["into"]).is_some();
-    }
-    if let Some(end) = verb("update") {
-        return identifier_end(text, skip_spaces(text, end))
+    let (verb, end) = verb_at(text, at);
+    let recognised = match verb {
+        b"drop" | b"create" | b"alter" => then_any_word(text, end, SCHEMA_OBJECTS).is_some(),
+        b"truncate" => then_any_word(text, end, &["table"]).is_some(),
+        b"delete" => then_any_word(text, end, &["from"]).is_some(),
+        b"insert" => then_any_word(text, end, &["into"]).is_some(),
+        b"update" => identifier_end(text, skip_spaces(text, end))
             .and_then(|table| then_any_word(text, table, &["set"]))
-            .is_some();
+            .is_some(),
+        b"select" => selects_columns(text, skip_spaces(text, end)),
+        b"declare" => text.get(skip_spaces(text, end)) == Some(&b'@'),
+        b"shutdown" | b"exec" => true,
+        _ => false,
+    };
+    if recognised || seen.forms_judged || !rules.adds_13_1() {
+        return recognised;
     }
-    if let Some(end) = verb("select") {
-        return selects_columns(text, skip_spaces(text, end));
+    // A verb without a form, unless it is behind a parenthesis.
+    if !verb.is_empty() && forms_of(verb).is_empty() {
+        return false;
     }
-    if let Some(end) = verb("declare") {
-        return text.get(skip_spaces(text, end)) == Some(&b'@');
-    }
-    verb("shutdown").is_some() || verb("exec").is_some()
+    let comment = Cell::new(false);
+    let skip = |at: usize| {
+        let end = skip_spaces(text, at);
+        comment.set(comment.get() || meets_comment(text, end));
+        end
+    };
+    let found = Sql::new(text, &skip, seen.budget).starts_statement(at);
+    seen.pair |= comment.get();
+    found || seen.budget.is_spent()
 }
 
 /// `select *`, `select 1`, `select @@…` or `select a, b from`.
