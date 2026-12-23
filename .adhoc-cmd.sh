@@ -1,0 +1,1 @@
+cargo fetch --locked; cargo test --locked -p cargo-rullst --features maintainer-tools --test generated_upgrade_review --test cli_scaffold_behaviors --test scaffold_contracts --no-fail-fast; cargo test --locked -p rullst-ai --all-features
