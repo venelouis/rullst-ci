@@ -1,0 +1,3 @@
+git fetch -q --depth=50 https://github.com/venelouis/rullst-ci ci/pii-forms; git checkout -q 3f19e9c9e -- rullst-core/src/security/pii_input.rs rullst-nexus/src/nexus/crud/masked.rs rullst-nexus/src/nexus/crud/mutation.rs || exit 9
+sed -i "s/selected_ids.iter().any(|id| is_masked/selected_ids.iter().all(|id| is_masked/" rullst-nexus/src/nexus/crud/batch.rs; git diff HEAD --stat; set +e
+cargo test -p rullst-core --lib security::pii_input 2>&1 | grep -E "^test |panicked|test result|left|right"; cargo test -p rullst-core --lib pii 2>&1 | grep -E "FAILED|panicked|test result"; cargo test -p rullst-nexus --test masked_forms 2>&1 | grep -E "^test |panicked|^  left|^ right|test result"; true
