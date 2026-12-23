@@ -1,0 +1,1 @@
+rustup toolchain install nightly-2026-08-21 --profile minimal -c rust-src > /dev/null 2>&1; cd rullst-ai; RULLST_TEST_TIME_SCALE=30 RUSTFLAGS=-Zsanitizer=thread cargo +nightly-2026-08-21 test -Zbuild-std --target x86_64-unknown-linux-gnu --lib -- --test-threads=4 > /tmp/o 2>&1 || echo EXIT; grep -E '^test result|FAILED|panicked|^error|WARNING: Thread' /tmp/o; tail -3 /tmp/o
