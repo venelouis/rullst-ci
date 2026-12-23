@@ -1,0 +1,1 @@
+for c in rullst rullst-ai rullst-connect rullst-iot rullst-labs rullst-media rullst-messaging rullst-privacy rullst-studio rullst-supervision rullst-macros rullst-orm-macros cargo-rullst; do RUSTDOCFLAGS="-D warnings" cargo doc -p $c --all-features --no-deps >o 2>&1 && echo "DOC ok $c" || { echo "DOC FAIL $c"; grep -A9 "^error" o | head -40; }; done
