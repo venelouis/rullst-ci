@@ -1,0 +1,1 @@
+cargo test -p rullst-security -p rullst-mail -p rullst-auth --all-features --no-fail-fast 2>&1 | grep -E "test result|FAILED|panicked|error|failed"; cargo test -p rullst-orm --no-fail-fast 2>&1 | grep -E "test result|FAILED|panicked|error|failed"
