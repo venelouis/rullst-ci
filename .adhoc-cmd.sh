@@ -1,0 +1,1 @@
+cargo fetch --locked; cargo test --locked -p cargo-rullst --features maintainer-tools --test chat_scaffold_cli -- --nocapture; cargo test --locked -p cargo-rullst --features maintainer-tools --lib -- chat upgrade; cargo clippy --locked -p cargo-rullst --all-features --all-targets -- -D warnings
