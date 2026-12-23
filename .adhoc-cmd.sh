@@ -1,0 +1,1 @@
+cargo fetch --locked > /dev/null 2>&1; cargo test --locked --no-fail-fast -p cargo-rullst --features maintainer-tools --test '*' > /tmp/o 2>&1 || echo EXIT; grep -E '^test result: F|\.\.\. FAILED|panicked|^error' -A3 /tmp/o | head -60; grep -c '^test result: ok' /tmp/o || true
