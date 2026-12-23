@@ -1,0 +1,1 @@
+cargo test -p rullst-nexus --test masked_forms && echo PREFIX-RUN && git checkout HEAD~2 -- rullst-nexus/src 2>/dev/null; git diff --cached --stat | tail -1; cargo test -p rullst-nexus --test masked_forms || true
