@@ -1,0 +1,1 @@
+cargo test -p rullst-capital --all-features --no-fail-fast 2>&1 | tail -60; for i in $(seq 30); do cargo test -q -p rullst-capital --all-features --test quota_sql_sqlite 2>&1 | grep "test result"; done | sort | cut -c1-40 | uniq -c
