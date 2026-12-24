@@ -1,0 +1,1 @@
+bash .o.sh

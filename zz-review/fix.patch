@@ -1,0 +1,105 @@
+diff --git a/rullst-core/src/db/backup/previous.rs b/rullst-core/src/db/backup/previous.rs
+index 190d505ab..dc6517e74 100644
+--- a/rullst-core/src/db/backup/previous.rs
++++ b/rullst-core/src/db/backup/previous.rs
+@@ -89,27 +89,69 @@ pub(super) async fn secure(
+         return secure_database(target, keep, copy).await;
+     }
+     // Copied before SQLite can touch any of the files.
++    let before = written(target).await?;
+     if keep {
+         copy_raw(target, &copy).await?;
+     }
+-    if contents == Contents::NoHeader {
+-        // An application can still hold it open, in WAL mode.
+-        match lock(target).await? {
+-            Lock::InUse => {
+-                if keep {
+-                    remove_copy(&copy).await;
+-                }
+-                return Err(in_use_error(target));
+-            }
+-            Lock::Held(conn) | Lock::Unreadable(Some(conn)) => {
+-                let _ = conn.close().await;
+-            }
+-            Lock::Unreadable(None) => {}
++    // An application can still hold it open, or have written it meanwhile.
++    let in_use = written(target).await? != before
++        || match contents {
++            Contents::EmptyWithSidecars => empty_in_use(target).await?,
++            _ => in_use_now(target).await?,
++        };
++    if in_use {
++        if keep {
++            remove_copy(&copy).await;
+         }
++        return Err(in_use_error(target));
+     }
+     Ok(keep.then(|| raw(copy)))
+ }
+ 
++/// Size and time of the last change of the database and each sidecar file.
++async fn written(
++    target: &Path,
++) -> Result<Vec<Option<(u64, std::time::SystemTime)>>, SqliteBackupError> {
++    let target = target.to_path_buf();
++    blocking(move || {
++        std::iter::once("")
++            .chain(SIDECARS)
++            .map(
++                |suffix| match std::fs::metadata(with_suffix(&target, suffix)) {
++                    Ok(file) => Ok(Some((file.len(), file.modified()?))),
++                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
++                    Err(error) => Err(error),
++                },
++            )
++            .collect()
++    })
++    .await
++}
++
++async fn in_use_now(target: &Path) -> Result<bool, SqliteBackupError> {
++    match lock(target).await? {
++        Lock::InUse => Ok(true),
++        Lock::Held(conn) | Lock::Unreadable(Some(conn)) => {
++            let _ = conn.close().await;
++            Ok(false)
++        }
++        Lock::Unreadable(None) => Ok(false),
++    }
++}
++
++/// [`in_use_now`] for an empty file, through a second name that has no
++/// sidecar files SQLite would delete: the locks belong to the file.
++async fn empty_in_use(target: &Path) -> Result<bool, SqliteBackupError> {
++    let id = uuid::Uuid::new_v4().simple().to_string();
++    let probe = restore_parent_dir(target).join(format!(".rullst-restore-{id}.probe"));
++    if tokio::fs::hard_link(target, &probe).await.is_err() {
++        return Ok(false); // no hard links here
++    }
++    let in_use = in_use_now(&probe).await;
++    remove_copy(&probe).await;
++    in_use
++}
++
+ /// [`secure`] for a file SQLite can open.
+ async fn secure_database(
+     target: &Path,
+@@ -187,7 +229,8 @@ async fn lock(target: &Path) -> Result<Lock, SqliteBackupError> {
+             unchanged_close::set(&mut conn, true)
+                 .await
+                 .map_err(|error| SqliteBackupError::Database(error.to_string()))?;
+-            match sqlx::raw_sql("BEGIN EXCLUSIVE; COMMIT")
++            // A commit would write the first page of an empty database.
++            match sqlx::raw_sql("BEGIN EXCLUSIVE; ROLLBACK")
+                 .execute(&mut conn)
+                 .await
+             {
+@@ -240,6 +283,7 @@ pub(super) async fn vacuum_into(
+         .await
+     {
+         let _ = tokio::fs::remove_file(&partial).await;
++        let _ = tokio::fs::remove_file(with_suffix(&partial, "-journal")).await;
+         return Err(SqliteBackupError::Database(error.to_string()));
+     }
+     let published = copy.to_path_buf();
