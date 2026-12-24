@@ -1,0 +1,1 @@
+cargo test -q -p rullst-core --lib -- server::limits unmatched known_keys 2>&1 | grep -aE "^test |test result|panicked|FAILED" | tail -40; cargo test -q -p rullst-security --test honeypot_unmatched_paths 2>&1 | grep -aE "test result|panicked|FAILED"
