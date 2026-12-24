@@ -58,7 +58,9 @@ redis = { workspace = true, features = ["tokio-comp", "aio"], optional = true }
 futures-util = { workspace = true }
 http-body = { workspace = true }
 tokio = { workspace = true, features = ["full", "test-util"] }
-axum = { workspace = true }
+axum = { workspace = true, features = ["http2", "ws"] }
+h2 = "0.4"
+tower = { workspace = true, features = ["util", "timeout", "buffer", "limit"] }
 criterion = { workspace = true, features = ["async_tokio"] }
 
 [[bench]]
