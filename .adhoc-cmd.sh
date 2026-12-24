@@ -1,0 +1,1 @@
+cargo fetch --locked; cargo fmt --all --check; cargo test -p cargo-rullst --lib -- mfa upgrade 2>&1 | tail -40; cargo test -p cargo-rullst --test oauth_scaffold_cli --test auth_contract_cli --test auth_starter_cli --test scaffold_contracts --test generated_upgrade_review 2>&1 | grep -v Compiling | tail -60
