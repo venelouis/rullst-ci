@@ -1,0 +1,1 @@
+set +e; cargo test -p rullst-capital --all-features --lib -- webhook::sql 2>&1 | grep -E "^error|test result|FAILED|panicked" -A3; sed -i "s|        self.lock_and_validate_profile(transaction).await?;||" rullst-capital/src/webhook/sql.rs; echo == mutant;  cargo test -p rullst-capital --all-features --lib -- webhook::sql 2>&1 | grep -E "^error|test result|FAILED|panicked" -A3
