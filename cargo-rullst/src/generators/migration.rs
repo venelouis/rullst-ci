@@ -174,16 +174,41 @@ pub fn regenerate_migrations_mod() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-/// The `mod.rs` of `migrations_dir` registering its migration files and
-/// `adding`, a migration not written yet: its path, current content (none
-/// when it is missing) and updated content. The project's own items in
-/// mod.rs (seed modules, helpers) are kept.
-pub(crate) fn planned_migrations_mod(
+/// Fails when `get_migrations()` is the project's own code and does not list a
+/// migration written since `before` (the earlier [`migration_files`]): the
+/// generators leave such a file alone, so the error names the lines to add.
+pub(crate) fn require_registered(before: &[String]) -> Result<(), Box<dyn std::error::Error>> {
+    let directory = Path::new("src/migrations");
+    // A file name that cannot be a module is an error of the commands that
+    // write migrations, not of the others.
+    let Ok(modules) = migration_files(directory) else {
+        return Ok(());
+    };
+    let added = modules
+        .iter()
+        .filter(|module| !before.contains(module))
+        .cloned()
+        .collect::<Vec<_>>();
+    if added.is_empty() {
+        return Ok(());
+    }
+    let source = match fs::read_to_string(directory.join("mod.rs")) {
+        Ok(source) => source,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(error) => return Err(error.into()),
+    };
+    match index::unregistered(&source, &added, &modules, project_orm_backend()) {
+        Some(steps) => Err(std::io::Error::other(steps).into()),
+        None => Ok(()),
+    }
+}
+
+/// The migration files of `migrations_dir` as sorted module names; none when
+/// the directory is missing.
+pub(crate) fn migration_files(
     migrations_dir: &Path,
-    adding: Option<&str>,
-    backend: ProjectOrmBackend,
-) -> Result<(std::path::PathBuf, Option<String>, String), Box<dyn std::error::Error>> {
-    let mut modules = adding.map(str::to_owned).into_iter().collect::<Vec<_>>();
+) -> Result<Vec<String>, Box<dyn std::error::Error>> {
+    let mut modules = Vec::new();
     let paths = match fs::read_dir(migrations_dir) {
         Ok(paths) => Some(paths),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
@@ -212,6 +237,21 @@ pub(crate) fn planned_migrations_mod(
             }
         }
     }
+    modules.sort();
+    Ok(modules)
+}
+
+/// The `mod.rs` of `migrations_dir` registering its migration files and
+/// `adding`, a migration not written yet: its path, current content (none
+/// when it is missing) and updated content. The project's own items in
+/// mod.rs (seed modules, helpers) are kept.
+pub(crate) fn planned_migrations_mod(
+    migrations_dir: &Path,
+    adding: Option<&str>,
+    backend: ProjectOrmBackend,
+) -> Result<(std::path::PathBuf, Option<String>, String), Box<dyn std::error::Error>> {
+    let mut modules = migration_files(migrations_dir)?;
+    modules.extend(adding.map(str::to_owned));
     modules.sort();
     modules.dedup();
 
@@ -404,6 +444,8 @@ fn no_migration(happened: &str, fix: &str) -> Box<dyn std::error::Error> {
 mod auto;
 #[path = "migration_index.rs"]
 mod index;
+#[path = "migration_list.rs"]
+mod list;
 pub(crate) use auto::{destructive_differences, render_auto_migration};
 pub(crate) use index::render as render_migrations_index;
 
