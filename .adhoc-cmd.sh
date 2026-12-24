@@ -1,0 +1,1 @@
+cargo test -p cargo-rullst --features maintainer-tools --lib generators:: 2>&1 | grep -v "\.\.\. ok" | tail -60; cargo clippy -p cargo-rullst --all-features --all-targets -- -D warnings 2>&1 | tail -20
