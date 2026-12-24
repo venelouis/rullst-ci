@@ -66,6 +66,12 @@ mod settings;
 mod snapshot;
 mod staging;
 mod types;
+#[cfg(any(
+    feature = "strict-sqlite",
+    feature = "drivers-all",
+    feature = "queue-sqlite"
+))]
+mod unchanged_close;
 
 #[cfg(all(
     test,
@@ -106,6 +112,16 @@ mod journal_tests;
 #[cfg(all(test, feature = "storage-s3"))]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod limits_tests;
+#[cfg(all(
+    test,
+    any(
+        feature = "strict-sqlite",
+        feature = "drivers-all",
+        feature = "queue-sqlite"
+    )
+))]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod preserved_files_tests;
 #[cfg(all(
     test,
     any(
