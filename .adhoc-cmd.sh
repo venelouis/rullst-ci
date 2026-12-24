@@ -1,0 +1,1 @@
+set +e; cargo fetch --locked 2>&1 | tail -1; python3 adhoc/patch.py; cargo test -p cargo-rullst --features maintainer-tools --test auth_contract_cli -- --nocapture 2>&1 | grep -E 'EPOCH|^test |^error|panicked|warning' | tail -60
