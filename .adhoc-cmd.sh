@@ -1,0 +1,1 @@
+rustup toolchain install 1.101.0 --profile minimal -c clippy -c rustfmt >/dev/null 2>&1; export RUSTUP_TOOLCHAIN=1.101.0; rustc --version; cargo test --workspace --all-features --exclude cargo-rullst > out 2>&1; s=$?; grep -E 'test result' out | awk '{p+=$4;f+=$6} END {print "passed",p,"failed",f}'; grep -E '^error|FAILED|panicked at' out | head -20; exit $s
