@@ -1,0 +1,1 @@
+export RULLST_REQUIRE_TESTCONTAINERS=1; cargo test -p rullst-capital --features quota-sql,webhook-sql --test quota_sql_mysql --test quota_sql_mariadb --no-fail-fast -- calls_at_once --test-threads=1 --nocapture
