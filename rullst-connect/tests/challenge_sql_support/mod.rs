@@ -113,7 +113,76 @@ pub async fn exercise<DB: ChallengeDatabase>(pool: sqlx::Pool<DB>) {
     assert_eq!(purge.count().await.unwrap(), 0);
 
     concurrent_takes_have_one_winner(purge).await;
-    a_full_store_serves_every_concurrent_save(pool).await;
+    a_full_store_serves_every_concurrent_save(pool.clone()).await;
+    measure(pool).await;
+}
+
+async fn measure<DB: ChallengeDatabase>(pool: sqlx::Pool<DB>) {
+    use std::collections::BTreeMap;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let connections = pool.options().get_max_connections();
+    let watch: sqlx::Pool<DB> = sqlx::pool::PoolOptions::new()
+        .max_connections(2)
+        .connect_with((*pool.connect_options()).clone())
+        .await
+        .unwrap();
+    for (limit, tasks) in [(30_u32, 8_u64), (30, 64), (5, 8), (5, 64), (30, 200)] {
+        let store = SqlChallengeStore::open(pool.clone(), limit)
+            .await
+            .unwrap()
+            .replace_oldest_when_full();
+        let watcher = SqlChallengeStore::open(watch.clone(), limit).await.unwrap();
+        let (mut most, mut failed, mut after, mut next) = (0, 0, BTreeMap::new(), BTreeMap::new());
+        for round in 0..150_u64 {
+            for offset in 0..u64::from(limit) {
+                store
+                    .save(&challenge(NOW, NOW + 100 + offset))
+                    .await
+                    .unwrap();
+            }
+            let done = Arc::new(AtomicBool::new(false));
+            let watching = {
+                let (watcher, done) = (watcher.clone(), done.clone());
+                tokio::spawn(async move {
+                    let mut most = 0;
+                    while !done.load(Ordering::SeqCst) {
+                        most = most.max(watcher.count().await.unwrap());
+                    }
+                    most
+                })
+            };
+            let start = Arc::new(tokio::sync::Barrier::new(tasks as usize));
+            let saves: Vec<_> = (0..tasks)
+                .map(|offset| {
+                    let (store, start) = (store.clone(), start.clone());
+                    tokio::spawn(async move {
+                        start.wait().await;
+                        store
+                            .save(&challenge(NOW, NOW + 200 + (offset * 7 + round) % 64))
+                            .await
+                            .is_ok()
+                    })
+                })
+                .collect();
+            for save in saves {
+                if !save.await.unwrap() {
+                    failed += 1;
+                }
+            }
+            done.store(true, Ordering::SeqCst);
+            most = most.max(watching.await.unwrap());
+            let count = store.count().await.unwrap();
+            most = most.max(count);
+            *after.entry(count).or_insert(0) += 1;
+            store.save(&challenge(NOW, NOW + 400)).await.unwrap();
+            *next.entry(store.count().await.unwrap()).or_insert(0) += 1;
+        }
+        store.purge_expired(NOW + 600, 1000).await.unwrap();
+        println!(
+            "MEASURE limit={limit} tasks={tasks} connections={connections} failed={failed} most={most} after={after:?} next={next:?}"
+        );
+    }
 }
 
 /// Saves that make room at the same time, while the oldest challenge is

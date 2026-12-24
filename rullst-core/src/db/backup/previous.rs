@@ -85,6 +85,11 @@ pub(super) async fn secure(
 ) -> Result<Option<PreviousCopy>, SqliteBackupError> {
     let copy = copy_path(target);
     let contents = contents(target).await?;
+    if contents != Contents::EmptyWithSidecars
+        && std::env::var("OPT").is_ok_and(|opt| opt == "linklock")
+    {
+        return link_lock_and_copy(target, keep, copy).await;
+    }
     if contents == Contents::Database {
         return secure_database(target, keep, copy).await;
     }
@@ -116,6 +121,9 @@ async fn secure_database(
     keep: bool,
     copy: PathBuf,
 ) -> Result<Option<PreviousCopy>, SqliteBackupError> {
+    if std::env::var("OPT").is_ok_and(|opt| opt == "linklock") {
+        return link_lock_and_copy(target, keep, copy).await;
+    }
     let conn = match lock(target).await? {
         Lock::InUse => return Err(in_use_error(target)),
         Lock::Unreadable(conn) => conn,
@@ -177,6 +185,114 @@ enum Lock {
 /// Opens `target` and takes SQLite's exclusive lock on it. The connection
 /// leaves the database and its `-wal` as they are when it closes.
 async fn lock(target: &Path) -> Result<Lock, SqliteBackupError> {
+    let opt = std::env::var("OPT").unwrap_or_default();
+    if opt.is_empty() {
+        return lock_with_call(target).await;
+    }
+    let begin = "BEGIN EXCLUSIVE; COMMIT";
+    let rw = |path: &Path| {
+        SqliteConnectOptions::new()
+            .filename(path)
+            .locking_mode(SqliteLockingMode::Exclusive)
+            .busy_timeout(Duration::from_secs(1))
+    };
+    let other = std::env::temp_dir().join(format!("opt-{}.db", uuid::Uuid::new_v4()));
+    let all = ["", "-wal", "-shm", "-journal"];
+    let clean = |path: &Path| {
+        for suffix in all {
+            let _ = std::fs::remove_file(with_suffix(path, suffix));
+        }
+    };
+    match opt.as_str() {
+        "immutable" | "readonly" => {
+            let options = SqliteConnectOptions::new()
+                .filename(target)
+                .read_only(true)
+                .immutable(opt == "immutable")
+                .busy_timeout(Duration::from_secs(1));
+            Ok(settle(
+                options,
+                "SELECT count(*) FROM sqlite_schema; BEGIN EXCLUSIVE; COMMIT",
+            )
+            .await)
+        }
+        "copy" | "link" | "link-unlink" => {
+            for suffix in all {
+                let from = with_suffix(target, suffix);
+                if from.is_file() {
+                    let to = with_suffix(&other, suffix);
+                    if opt == "copy" {
+                        std::fs::copy(from, to).map(drop)
+                    } else {
+                        std::fs::hard_link(from, to)
+                    }
+                    .map_err(|error| SqliteBackupError::Io(format!("OPT: {error}")))?;
+                }
+            }
+            let result = settle(rw(&other), begin).await;
+            if opt == "link-unlink" {
+                clean(&other);
+            }
+            Ok(result)
+        }
+        "guard" => {
+            // NORMAL first, or SQLite never leaves EXCLUSIVE again.
+            let options = rw(target).locking_mode(SqliteLockingMode::Normal);
+            let main = settle(
+                options,
+                "SELECT count(*) FROM sqlite_schema; PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE; COMMIT; PRAGMA locking_mode = NORMAL; BEGIN IMMEDIATE; COMMIT",
+            )
+            .await;
+            let guard = SqliteConnectOptions::new().filename(target).read_only(true);
+            if let Lock::Held(_) | Lock::Unreadable(Some(_)) = main {
+                if let Lock::Held(guard) | Lock::Unreadable(Some(guard)) =
+                    settle(guard, "BEGIN; SELECT count(*) FROM sqlite_schema").await
+                {
+                    GUARDS.lock().await.push(guard);
+                }
+            }
+            Ok(main)
+        }
+        "probe" => {
+            std::fs::hard_link(target, &other)
+                .map_err(|error| SqliteBackupError::Io(format!("OPT: {error}")))?;
+            std::fs::write(with_suffix(&other, "-wal"), b"")
+                .map_err(|error| SqliteBackupError::Io(error.to_string()))?;
+            let probed = settle(rw(&other), begin).await;
+            let in_use = matches!(probed, Lock::InUse);
+            if let Lock::Held(conn) | Lock::Unreadable(Some(conn)) = probed {
+                let _ = conn.close().await;
+            }
+            clean(&other);
+            if in_use {
+                return Ok(Lock::InUse);
+            }
+            let options = SqliteConnectOptions::new().filename(target).read_only(true);
+            Ok(settle(options, "SELECT count(*) FROM sqlite_schema").await)
+        }
+        _ => unreachable!(),
+    }
+}
+
+static GUARDS: tokio::sync::Mutex<Vec<SqliteConnection>> =
+    tokio::sync::Mutex::const_new(Vec::new());
+
+async fn settle(options: SqliteConnectOptions, sql: &'static str) -> Lock {
+    match SqliteConnection::connect_with(&options).await {
+        Ok(mut conn) => match sqlx::raw_sql(sql).execute(&mut conn).await {
+            Ok(_) => Lock::Held(conn),
+            Err(error) if in_use(&error) => {
+                let _ = conn.close().await;
+                Lock::InUse
+            }
+            Err(_) => Lock::Unreadable(Some(conn)),
+        },
+        Err(error) if in_use(&error) => Lock::InUse,
+        Err(_) => Lock::Unreadable(None),
+    }
+}
+
+async fn lock_with_call(target: &Path) -> Result<Lock, SqliteBackupError> {
     let options = SqliteConnectOptions::new()
         .filename(target)
         .locking_mode(SqliteLockingMode::Exclusive)
@@ -348,4 +464,61 @@ async fn blocking<T: Send + 'static>(
         .await
         .map_err(|error| SqliteBackupError::Io(format!("safety copy task failed: {error}")))?
         .map_err(|error| SqliteBackupError::Io(format!("keep previous database: {error}")))
+}
+
+/// Lock through a hard link, whose `-wal` is its own; read a private copy.
+async fn link_lock_and_copy(
+    target: &Path,
+    keep: bool,
+    copy: PathBuf,
+) -> Result<Option<PreviousCopy>, SqliteBackupError> {
+    let link = with_suffix(&copy, ".lock");
+    let scratch = with_suffix(&copy, ".scratch");
+    std::fs::hard_link(target, &link)
+        .map_err(|error| SqliteBackupError::Io(format!("OPT: {error}")))?;
+    // Kept open: closing any descriptor of the file drops its POSIX locks.
+    let handle = std::fs::File::open(target);
+    let options = SqliteConnectOptions::new()
+        .filename(&link)
+        .locking_mode(SqliteLockingMode::Exclusive)
+        .busy_timeout(Duration::from_secs(1));
+    let locked = settle(options, "BEGIN EXCLUSIVE; COMMIT").await;
+    let result = if matches!(locked, Lock::InUse) {
+        Err(in_use_error(target))
+    } else if !keep {
+        Ok(None)
+    } else {
+        examine_copy(target, &scratch, copy).await.map(Some)
+    };
+    if let Lock::Held(conn) | Lock::Unreadable(Some(conn)) = locked {
+        let _ = conn.close().await;
+    }
+    drop(handle);
+    for path in [&link, &scratch] {
+        for suffix in ["", "-wal", "-shm", "-journal"] {
+            let _ = std::fs::remove_file(with_suffix(path, suffix));
+        }
+    }
+    result
+}
+
+async fn examine_copy(
+    target: &Path,
+    scratch: &Path,
+    copy: PathBuf,
+) -> Result<PreviousCopy, SqliteBackupError> {
+    copy_raw(target, scratch).await?;
+    let options = SqliteConnectOptions::new().filename(scratch);
+    if let Ok(mut conn) = SqliteConnection::connect_with(&options).await {
+        let done = vacuum_into(&mut conn, target, &copy).await.is_ok();
+        let _ = conn.close().await;
+        if done {
+            return Ok(PreviousCopy {
+                path: copy,
+                raw: false,
+            });
+        }
+    }
+    copy_raw(target, &copy).await?;
+    Ok(raw(copy))
 }
