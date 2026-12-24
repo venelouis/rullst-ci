@@ -80,7 +80,7 @@ impl EntryLimit {
         if !self.replaces_oldest {
             return Err(ChallengeError::CapacityExceeded);
         }
-        let surplus = entries - u64::from(self.max_entries) + 1;
+        let surplus = 1_u64;
         Ok(Some(i64::try_from(surplus).unwrap_or(i64::MAX)))
     }
 }
