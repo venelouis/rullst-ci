@@ -1,0 +1,1 @@
+set +e; cargo fetch --locked 2>&1|tail -1; cargo test -p cargo-rullst --features maintainer-tools --lib generators:: 2>&1 | grep -E "FAILED|panicked|left:|right:|test result"; cargo clippy -p cargo-rullst --all-features --all-targets -- -D warnings 2>&1 | tail -20
