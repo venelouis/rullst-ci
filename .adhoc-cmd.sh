@@ -1,0 +1,1 @@
+cargo clippy -p cargo-rullst --all-features --all-targets -- -D warnings; cargo test -p cargo-rullst --all-features --no-fail-fast --lib --test generated_format_cli --test cli_scaffold_behaviors --test realtime_chat_scaffold_cli --test oauth_scaffold_cli --test auth_starter_cli --test generator_overwrite_cli --test project_context_cli 2>&1 | grep -vE "^test .* ok$"
