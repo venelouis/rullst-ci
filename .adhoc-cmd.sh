@@ -1,0 +1,1 @@
+cargo test -p rullst-core --features drivers-all --lib -- db::backup 2>&1 | grep -E "^error|FAILED|test result|panicked|unmeasured" -A2; cargo clippy -p rullst-core --features drivers-all --all-targets -- -D warnings 2>&1 | tail -n 2
