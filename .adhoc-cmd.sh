@@ -1,0 +1,1 @@
+cargo fetch --locked; cargo test -p cargo-rullst --test generated_format_cli; cargo test -p cargo-rullst --lib migration; cargo clippy -p cargo-rullst --all-targets --all-features -- -D warnings; cargo test -p cargo-rullst --test scaffold_contracts
