@@ -1,0 +1,1 @@
+cargo test -p cargo-rullst --lib -- migration format_written rustfmt oauth mfa --skip rv_fuzz 2>&1 | grep -E "test result|FAILED|panicked"; cargo test -p cargo-rullst --test generator_overwrite_cli --test generated_format_cli 2>&1 | grep -E "test result|FAILED|panicked"; cargo test -p rullst-orm --lib schema 2>&1 | grep -E "test result|FAILED|panicked"
