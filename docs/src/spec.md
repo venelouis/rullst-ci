@@ -3554,9 +3554,16 @@ during those checks, the task is dropped with them and the temporary file can
 remain on Windows (a leftover `.rullst-restore-<id>.tmp` can be deleted).
 A restore that fails leaves the files of a database SQLite cannot read as they
 were, `-wal` included: it copies a file without a SQLite header before SQLite
-opens it, does not open an empty file that has sidecar files, and turns off
+opens it, opens an empty file that has sidecar files only under a second name
+(a hard link; on Windows it asks for exclusive access instead), and turns off
 SQLite's own checkpoint and `-wal` deletion on the connection that checks the
-database. A safety copy that fails removes what it wrote. When no database
+database. Without a safety copy (`--no-previous-backup`) only a missing or
+damaged header and an empty file with sidecar files are recognised: a database
+whose header is intact and whose later pages are damaged is closed like a
+healthy one, and SQLite merges its `-wal` into it and deletes it. Files that
+change while they are copied belong to a running application, and the restore
+is refused as for any database in use. On a file system without hard links an
+application holding an empty file is not noticed. A safety copy that fails removes what it wrote. When no database
 existed, a restore renames leftover sidecar files aside only while an empty
 directory holds the database's name, so it never moves the `-wal` of a
 database an application creates meanwhile, and never puts a leftover beside
@@ -4272,8 +4279,12 @@ while portability and semantic review remain the model author's responsibility.
   statement still running, a long rollback) is closed instead of reused: a
   statement the application cancelled that is still running after 5 s then
   has its connection closed, so the server may abort it; the application
-  never saw its result either way. A MySQL pool not created by `Orm::init*` keeps SQLx's
-  unbounded wait. A statement still in the
+  never saw its result either way. Since 13.1.0 the pools that Capital's
+  `SqlQuotaStore::connect` and `SqlWebhookReplayStore::connect` and AI's
+  `SqlChatMemory::connect` open have the same hook. A MySQL pool the
+  application creates itself, also one passed to a store's `from_pool`,
+  Connect's `SqlChallengeStore::open` or Auth's session registry, keeps SQLx's
+  unbounded wait unless it is given such a hook. A statement still in the
   connection's statement cache is not affected.
 * A generated `stream()` running on a managed or task-scoped transaction keeps
   that transaction locked between rows until it is consumed or dropped. While
@@ -5087,7 +5098,10 @@ MariaDB since 11.6.2, because a row changed since the transaction's snapshot
 transaction, which changed nothing, at most nine times, at `READ COMMITTED` or,
 where `binlog_format=STATEMENT` does not allow that, at the server's own
 isolation level; after that, and for any other failure, they return
-`StorageUnavailable`. A commit that fails is not repeated, and neither is a
+`StorageUnavailable`. A claim that `release` found and could not delete is an
+error, not an already released one: MariaDB can answer a DELETE that
+`KILL QUERY` or `max_statement_time` stopped with zero rows and no error. A
+commit that fails is not repeated, and neither is a
 caller's own transaction: roll it back and run it again from its first
 statement. Trusted middleware
 must establish membership and active tenant before constructing the subject.
@@ -5272,6 +5286,8 @@ remains for its offline fixtures and has no handle for live operations.
   Since 13.1.0 the store repeats its own claim, and the release of a claim, when
   MySQL or MariaDB refuses them because of a concurrent transaction, as
   `SqlQuotaStore` does; a claim in a caller-owned transaction is never repeated.
+  A release that fails after a server error keeps the claim and is logged with
+  `tracing` at error level, without the payload, key or customer.
 * SQL-backed middleware admission claims a payload before handler dispatch; it
   is replay protection, not an exactly-once delivery protocol. When billing
   correctness requires atomic domain mutation, the application must verify the

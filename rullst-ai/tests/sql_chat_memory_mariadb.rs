@@ -6,7 +6,7 @@ use rullst_ai::SqlChatBackend;
 use testcontainers::runners::AsyncRunner;
 use testcontainers_modules::mariadb::Mariadb;
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn sql_chat_memory_orders_mariadb_exchanges() {
     let container = match Mariadb::default().start().await {
         Ok(container) => container,
@@ -23,4 +23,5 @@ async fn sql_chat_memory_orders_mariadb_exchanges() {
     let database_url = format!("mysql://root@{host}:{port}/test");
     sql_chat_memory_support::exercise_sql_chat_memory(&database_url, SqlChatBackend::Mysql).await;
     sql_chat_memory_support::exercise_case_sensitive_mysql_keys(&database_url).await;
+    sql_chat_memory_support::cancelled_calls::exercise(&database_url).await;
 }
