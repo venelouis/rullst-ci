@@ -2542,9 +2542,15 @@ These WAF changes apply to every application, whatever `behavior` says:
 - **`RealtimeSse::shutdown`** ends open streams; `Server` drains with no
   deadline unless `shutdown_drain_timeout` is set (below), so without it an
   open stream holds the shutdown until its `max_lifetime` (30 minutes by
-  default). See the shutdown item above. Since 13.1.0 that lifetime also
-  ends a stream whose client stopped reading: over HTTP/1.1 `Server` closes
-  its connection.
+  default). See the shutdown item above. Since 13.1.0, over HTTP/1.1,
+  `Server` closes a connection that is still waiting to write when that
+  lifetime ends, because its client stopped reading or reads slower than the
+  stream sends; such a client misses the stream's last bytes. `EventSource`
+  reconnects as after any other end.
+- **Upgraded connections (since 13.1.0).** Without `[server]` limits,
+  `hyper::upgrade::Upgraded` no longer downcasts to `TokioIo<TcpStream>`: the
+  server wraps the socket. Read and write the `Upgraded` value itself. Axum's
+  WebSockets are not affected.
 - **`429` and access-log lines (since 13.1.0).** The `429` of
   `Server::rate_limit` and `rate_limit_middleware` carries `Retry-After`. A
   request that no route matches has an access-log line also when there is a
@@ -2718,9 +2724,9 @@ Most applications have nothing to change.
   own on `RateLimiter::check`, or with Core's `rullst::rate_limit_middleware`.
   See [shared IPv6 prefixes](crates/security.md#shared-ipv6-prefixes).
 - **`HoneypotLayer` without a fallback (since 13.1.0).** `Server` logs a
-  start-up warning when the project has a `static/` directory and the router
-  no `.fallback(...)` of its own, because trap paths then never reach the
-  layer. Add the fallback before the layer; the layers after it then also run
+  start-up warning when the project has a `static/` directory and a trap path
+  matches neither a route nor a `.fallback(...)` of the router, because that
+  path then never reaches the layer; the warning names it. Add the fallback before the layer; the layers after it then also run
   on unmatched paths, so an authentication layer among them answers those
   paths instead of a `404`.
 - **`UserContext::is_owner_of` (security exception).** A context with an
