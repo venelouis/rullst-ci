@@ -1,0 +1,1 @@
+bash .load.sh
