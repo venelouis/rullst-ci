@@ -66,6 +66,12 @@ mod settings;
 mod snapshot;
 mod staging;
 mod types;
+#[cfg(any(
+    feature = "strict-sqlite",
+    feature = "drivers-all",
+    feature = "queue-sqlite"
+))]
+mod unchanged_close;
 
 #[cfg(all(
     test,
