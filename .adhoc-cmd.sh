@@ -1,0 +1,1 @@
+rustup toolchain install 1.101.0 --profile minimal -c clippy -c rustfmt >/dev/null 2>&1; export RUSTUP_TOOLCHAIN=1.101.0; rustc --version; cargo clippy --workspace --all-features --all-targets -- -D warnings 2>&1 | grep -vE 'Compiling|Checking|Download' | tail -25
