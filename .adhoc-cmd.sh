@@ -1,0 +1,1 @@
+B=rullst-connect/src/challenge/sql; for f in mysql postgres sqlite mod; do git show HEAD~4:$B/$f.rs > $B/$f.rs; done; sed -i "s/^    postgres_saves_wait_for.*//" rullst-connect/tests/challenge_sql_servers.rs; python3 .github/check-connect-sql.py > /tmp/o 2>&1 || true; grep -E "^test |panicked|^round|  left|  right|^error" -A1 /tmp/o | cut -c1-200
