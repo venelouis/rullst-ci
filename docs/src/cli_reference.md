@@ -973,6 +973,20 @@ replaced. Likewise, `.llms.txt` and `.rullst/context-map.json` are refreshed
 only in a project that has them (`cargo rullst new` writes them). Review the
 diff and run `cargo check` after scaffolding.
 
+Since 13.1.0, the Rust that `auth`, `generate:models` and the `make:*` commands
+write is formatted with the installed `rustfmt`, so a project that passed
+`cargo fmt --check` still passes it right after the command. A file the project
+already had is formatted only when it was formatted before the command;
+otherwise the command adds its lines and leaves the layout alone. Without
+`rustfmt` the files are written as rendered and the command says so.
+
+`auth` and the generators for chat, billing, mail, workers and IoT enable the
+`rullst` features their code needs. `make:model`, `make:resource`,
+`make:migration` and `generate:models` do not choose a database driver for you:
+in a project without the `orm` feature (a `--no-database` starter, for example)
+they write the files and, since 13.1.0, name the features to add. The `db:*`
+commands print the same hint before they run the application.
+
 ### The Rullst version check
 
 The CLI generates code for its own minor release: the 13.1 CLI writes
@@ -1130,8 +1144,9 @@ cargo rullst db:migrate
 ```
 
 Save the generated `ChatSession` before constructing `StatefulChat`. Each
-service instance serializes concurrent sends, restores at most the newest 100
-messages in chronological order, checks the user message with the AI guardrail,
+service instance serializes concurrent sends, restores the newest 100
+messages in chronological order (since 13.1.0 with the newest 10 `system` rows
+before them when those are older, so 110 rows at most), checks the user message with the AI guardrail,
 persists it before provider dispatch and persists the assistant response only
 after success. A message this check refuses is returned as an error and not
 persisted; an earlier user or assistant message that the guardrail refuses when
@@ -2729,7 +2744,10 @@ rebuild it, `cargo rullst dev` and `cargo rullst build` do.
 
 #### Doctor: config and .env
 Whether `.env` parses, which keys listed in `.env.example` are set neither in
-`.env` nor in the process environment (names only), and the environment
+`.env` nor in the process environment (names only; since 13.1.0 a project
+whose environment is set to development or test gets a note instead of a
+warning for `NEXUS_ADMIN_USERNAME` and `NEXUS_ADMIN_PASSWORD` when neither is
+set, because a debug build opens Nexus to loopback without them), and the environment
 `Server` selects: the process `RULLST_ENV`, the process `APP_ENV`, the same
 two in `.env`, then `[app].env` of `Rullst.toml` (✗ for a name Rullst does
 not know, such as `live`; ! when none is set and
