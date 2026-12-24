@@ -6,7 +6,7 @@ use rullst_ai::SqlChatBackend;
 use testcontainers::{ImageExt, runners::AsyncRunner};
 use testcontainers_modules::mysql::Mysql;
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn sql_chat_memory_orders_mysql_exchanges() {
     let container = match Mysql::default()
         .with_tag("8.0")
@@ -29,4 +29,5 @@ async fn sql_chat_memory_orders_mysql_exchanges() {
     let database_url = format!("mysql://root:root@{host}:{port}/testdb");
     sql_chat_memory_support::exercise_sql_chat_memory(&database_url, SqlChatBackend::Mysql).await;
     sql_chat_memory_support::exercise_case_sensitive_mysql_keys(&database_url).await;
+    sql_chat_memory_support::cancelled_calls::exercise(&database_url).await;
 }

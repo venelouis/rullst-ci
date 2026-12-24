@@ -18,8 +18,8 @@ mod statements;
 
 use statements::{
     decrement_counter_sql, delete_claim_sql, insert_claim_sql, insert_counter_sql, schema_sql,
-    select_claim_sql, select_locked_usage_sql, select_usage_sql, update_claim_usage_sql,
-    update_counter_sql,
+    select_claim_sql, select_claim_to_release_sql, select_locked_usage_sql, select_usage_sql,
+    update_claim_usage_sql, update_counter_sql,
 };
 
 /// SQL dialect used by [`SqlQuotaStore`].
@@ -198,10 +198,7 @@ impl SqlQuotaStore {
 
     /// Reports a failed statement, and whether the transaction may be repeated.
     fn during(&self) -> impl FnOnce(sqlx::Error) -> Failure<QuotaError> + use<> {
-        Failure::during(
-            self.backend == SqlQuotaBackend::Mysql,
-            QuotaError::StorageUnavailable,
-        )
+        Failure::during(QuotaError::StorageUnavailable)
     }
 
     async fn reserve_once(
@@ -278,17 +275,16 @@ impl SqlQuotaStore {
             .execute(&mut **transaction)
             .await
             .map_err(self.during())?;
-        let remaining_before =
-            request
-                .limit()
-                .checked_sub(request.units())
-                .ok_or(QuotaError::LimitExceeded {
-                    used: self
-                        .usage_in(transaction, request.subject(), request.feature())
-                        .await?,
-                    requested: request.units(),
-                    limit: request.limit(),
-                })?;
+        let Some(remaining_before) = request.limit().checked_sub(request.units()) else {
+            return Err(QuotaError::LimitExceeded {
+                used: self
+                    .usage_in(transaction, request.subject(), request.feature())
+                    .await?,
+                requested: request.units(),
+                limit: request.limit(),
+            }
+            .into());
+        };
         let updated = rullst_orm::sqlx::query(update_counter_sql(self.backend))
             .bind(to_i64(request.units())?)
             .bind(request.subject.kind())
@@ -337,7 +333,7 @@ impl SqlQuotaStore {
     ) -> Result<bool, Failure<QuotaError>> {
         self.ensure_case_sensitive_keys(&mut **transaction).await?;
         let request = grant.request();
-        let row = rullst_orm::sqlx::query(select_claim_sql(self.backend))
+        let row = rullst_orm::sqlx::query(select_claim_to_release_sql(self.backend))
             .bind(request.subject.kind())
             .bind(request.subject.id())
             .bind(request.feature())
@@ -357,9 +353,16 @@ impl SqlQuotaStore {
         let units = read_u64(&row, "units")?;
         let deleted = self.delete_claim_in(transaction, request, &token).await?;
         if !deleted {
-            // A concurrent release deleted the claim after the read above (it
-            // waited on that transaction's row lock), so it is already released.
-            return Ok(false);
+            // On PostgreSQL a concurrent release deleted the claim after the
+            // read above (this one waited on its row lock), so it is already
+            // released. Elsewhere no other release can have done that: the
+            // read locked the claim on MySQL and MariaDB, and SQLite has one
+            // writer at a time. MariaDB can answer a DELETE that `KILL QUERY`
+            // or `max_statement_time` stopped with zero rows and no error.
+            return match self.backend {
+                SqlQuotaBackend::Postgres => Ok(false),
+                _ => Err(QuotaError::StorageUnavailable.into()),
+            };
         }
         let decremented = rullst_orm::sqlx::query(decrement_counter_sql(self.backend))
             .bind(to_i64(units)?)
@@ -399,7 +402,10 @@ impl SqlQuotaStore {
         Ok(())
     }
 
-    /// The count of a counter this transaction already locked.
+    /// The count inside a transaction. On MySQL and MariaDB the read locks the
+    /// counter, or finds it locked by this transaction, and is current. On
+    /// PostgreSQL a refused update locks nothing, so the count is the one at
+    /// this read, which can be lower than the count that refused the update.
     async fn usage_in(
         &self,
         transaction: &mut Transaction<'_, Any>,
