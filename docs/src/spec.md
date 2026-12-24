@@ -4667,7 +4667,9 @@ while portability and semantic review remain the model author's responsibility.
 * `where_similar`, L2, cosine and inner-product ordering validate column names,
   reject empty/non-finite vectors and invalid distances, and bind vector and
   distance values. ORDER BY bindings are assembled after WHERE bindings
-  regardless of builder call order.
+  regardless of builder call order. `where_similar` is only a condition: a
+  vector index applies to `order_by_*_distance`/`order_by_inner_product` with a
+  `limit()`, for the operator class of that ordering.
 * A digest-pinned PostgreSQL + pgvector container installs the extension, uses
   a typed vector model and proves L2 threshold/cosine ordering queries. The
   application still owns reviewed migrations, vector dimensions, embedding
@@ -5905,7 +5907,8 @@ provider](capital-custom-provider.md)); the
   `ChatBuilder::message` adds a message with its mark; the mark is not part of
   equality or of the serialized form. The service of `make:chat-session`
   checks the user's text before saving it, as written and with personal data
-  masked, and marks its history. It judges the `system` rows of its window the
+  masked, and marks its history: the newest 100 rows, with the newest 10
+  `system` rows before them when those are older. It judges the `system` rows it sends the
   same way before it saves anything, so a refused one fails every turn. It does not judge replies; the page that shows
   them must not load remote content. `StatefulChat` of the crate does judge
   them, because the application would render them.
