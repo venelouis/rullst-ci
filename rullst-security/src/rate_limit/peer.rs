@@ -1,10 +1,10 @@
 //! Two-level limit on the verified socket peer: per IPv4 address or IPv6 /64,
 //! and an aggregate ceiling per IPv6 /48.
 
-use super::{RateLimitError, RateLimiter};
+use super::{Charge, RateLimitError, RateLimiter, Refused};
 use axum::{
     extract::Request,
-    http::StatusCode,
+    http::{HeaderValue, StatusCode, header},
     middleware::Next,
     response::{IntoResponse, Response},
 };
@@ -146,20 +146,51 @@ impl PeerRateLimiter {
         }
     }
 
-    /// Returns `true` when the request must be refused.
+    /// The refusal of a request that must be refused.
     ///
     /// An IPv6 request is refused at the /48 ceiling before its /64 can take
     /// a slot of the per-peer table, but it is counted against the /48 only
     /// after its own /64 admitted it. A /64 that keeps sending past its own
     /// limit therefore spends none of the budget its neighbours share.
-    pub(super) fn check_peer(&self, ip: IpAddr) -> bool {
+    ///
+    /// A refusal at the /48 ceiling lasts until the /48 window ends, or the
+    /// window of the client's own /64 when that budget is used up too and
+    /// ends later.
+    pub(super) fn check_peer(&self, ip: IpAddr) -> Result<(), Refused> {
+        let peer_key = peer_rate_limit_key(ip);
         let Some(aggregate_key) = ipv6_48_prefix_key(ip) else {
-            return self.per_peer.check(&peer_rate_limit_key(ip));
+            return self.per_peer.check_as(&peer_key, Charge::Count);
         };
-        self.per_ipv6_48.is_exhausted(&aggregate_key)
-            || self.per_peer.check(&peer_rate_limit_key(ip))
-            || self.per_ipv6_48.check(&aggregate_key)
+        let at_the_ceiling = |refused: Refused| Refused {
+            retry_after: refused
+                .retry_after
+                .map(|left| left.max(self.per_peer.exhausted_for(&peer_key).unwrap_or_default())),
+        };
+        self.per_ipv6_48
+            .check_as(&aggregate_key, Charge::Peek)
+            .map_err(at_the_ceiling)?;
+        self.per_peer.check_as(&peer_key, Charge::Count)?;
+        self.per_ipv6_48
+            .check_as(&aggregate_key, Charge::Count)
+            .map_err(at_the_ceiling)
     }
+}
+
+/// `429`, with the whole seconds (at least 1) until the client's budget is
+/// new again in `Retry-After` when the limiter knows them.
+fn too_many_requests(refused: Refused) -> Response {
+    let mut response = (
+        StatusCode::TOO_MANY_REQUESTS,
+        "Rate limit exceeded. Please try again later.",
+    )
+        .into_response();
+    if let Some(left) = refused.retry_after {
+        let seconds = left.as_secs() + u64::from(left.subsec_nanos() > 0);
+        response
+            .headers_mut()
+            .insert(header::RETRY_AFTER, HeaderValue::from(seconds.max(1)));
+    }
+    response
 }
 
 /// Axum middleware enforcing a fixed window rate limit: 120 requests per
@@ -187,6 +218,10 @@ impl PeerRateLimiter {
 ///
 /// While either bounded table is full of unexpired windows, requests from a key
 /// it does not hold fail closed.
+///
+/// Since 13.1.0 the `429` of a used-up budget carries `Retry-After`, the
+/// whole seconds until its window ends. The refusal of a full table does not:
+/// it ends when another client's window does.
 pub async fn rate_limit_middleware(req: Request, next: Next) -> Response {
     static LIMITER: OnceLock<Result<PeerRateLimiter, RateLimitError>> = OnceLock::new();
     let limiter = LIMITER.get_or_init(|| {
@@ -253,13 +288,8 @@ pub(super) async fn limit_peer(
             .into_response();
     };
 
-    if limiter.check_peer(peer_ip) {
-        return (
-            StatusCode::TOO_MANY_REQUESTS,
-            "Rate limit exceeded. Please try again later.",
-        )
-            .into_response();
+    match limiter.check_peer(peer_ip) {
+        Ok(()) => next.run(req).await,
+        Err(refused) => too_many_requests(refused),
     }
-
-    next.run(req).await
 }
