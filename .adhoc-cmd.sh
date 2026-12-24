@@ -1,0 +1,1 @@
+export CARGO_TARGET_DIR=$PWD/target/fuzz-check RUSTFLAGS="--cfg fuzzing"; for d in $(jq -r "[.[].dir]|unique|.[]" .github/fuzz-targets.json); do s=$(date +%s); cargo check --quiet --locked --bins --manifest-path $d/Cargo.toml > log 2>&1 || echo FAILED; grep -E "^(error|warning)" log | sort | uniq -c | head -5 || true; echo "TIME $d $(( $(date +%s) - s ))"; done; du -sh target
