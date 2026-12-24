@@ -28,6 +28,7 @@ mod markdown_tests;
 mod messages;
 #[cfg(test)]
 mod messages_tests;
+mod off_worker;
 #[cfg(test)]
 mod property_tests;
 mod remote_images;
@@ -48,7 +49,7 @@ mod unicode;
 #[cfg(test)]
 mod unicode_tests;
 
-pub(crate) use messages::prepare_messages;
+pub(crate) use off_worker::{prepare_messages, prepare_text, read};
 #[cfg(test)]
 pub(crate) use remote_images::MAX_READ_BYTES;
 use remote_images::has_remote_image;

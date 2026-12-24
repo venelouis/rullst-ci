@@ -1,0 +1,1 @@
+cargo test -p rullst-ai --all-features --test guardrail_off_worker --test stored_message_events --test stored_conversations --test rag_pipeline_tests --test adaptive_evaluations --test guardrails_pipeline_test --no-fail-fast 2>&1 | tail -90
