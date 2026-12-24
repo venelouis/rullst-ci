@@ -977,7 +977,8 @@ Since 13.1.0, the Rust that `auth`, `generate:models` and the `make:*` commands
 write is formatted with the installed `rustfmt`, so a project that passed
 `cargo fmt --check` still passes it right after the command. A file the project
 already had is formatted only when it was formatted before the command;
-otherwise the command adds its lines and leaves the layout alone. Without
+otherwise the command adds its lines and leaves the layout alone. A file whose
+lines end with CRLF keeps that ending. Without
 `rustfmt` the files are written as rendered and the command says so.
 
 `auth` and the generators for chat, billing, mail, workers and IoT enable the
@@ -1146,7 +1147,8 @@ cargo rullst db:migrate
 Save the generated `ChatSession` before constructing `StatefulChat`. Each
 service instance serializes concurrent sends, restores the newest 100
 messages in chronological order (since 13.1.0 with the newest 10 `system` rows
-before them when those are older, so 110 rows at most), checks the user message with the AI guardrail,
+before them when those are older, so 110 rows at most; the migration creates
+the index on `(session_id, id)` that both queries use), checks the user message with the AI guardrail,
 persists it before provider dispatch and persists the assistant response only
 after success. A message this check refuses is returned as an error and not
 persisted; an earlier user or assistant message that the guardrail refuses when
