@@ -1,0 +1,1 @@
+cp review-probes/review_e2e2.rs rullst-security/tests/; cargo test -q -p rullst-security --test review_e2e2 -- --nocapture 2>&1 | grep -aE "OBS|^error|panicked|test result| --> "; cargo clippy -q -p rullst-core -p rullst-security --all-features --all-targets -- -D warnings 2>&1 | grep -v review_e2e | tail -5; cargo fmt --all -- --check | grep -v review | head -5; echo lint done
