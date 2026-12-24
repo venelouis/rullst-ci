@@ -38,8 +38,10 @@
 //! retrieval the least privilege, keep secrets out of prompts, require human
 //! approval for consequential actions and log blocked requests for review.
 
+use crate::inspection;
 use crate::telemetry::SecurityStore;
 use axum::{
+    body::Bytes,
     extract::Request,
     http::StatusCode,
     middleware::Next,
@@ -48,6 +50,10 @@ use axum::{
 use serde::{Deserialize, Serialize};
 
 mod unicode;
+
+/// The largest body inspected on the async worker, as in the RASP layer. On a
+/// 4-CPU runner 64 KiB took 0.7 to 2.7 ms and 1 MiB up to 42 ms.
+const MAX_INLINE_BYTES: usize = 64 * 1024;
 
 /// Categorization of detected prompt injection attack vectors.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -302,6 +308,73 @@ fn inspect_prompt_value(value: &serde_json::Value, client_ip: &str) -> Option<Pr
     }
 }
 
+/// Why [`ai_firewall_middleware`] refuses a body.
+#[derive(Debug)]
+enum Refusal {
+    /// It is declared as JSON and does not parse.
+    InvalidJson,
+    /// It carries a prompt the filter refuses.
+    Prompt(PromptSafetyReport),
+    /// Its inspection did not finish.
+    NotInspected,
+}
+
+impl IntoResponse for Refusal {
+    fn into_response(self) -> Response {
+        let report = match self {
+            Self::InvalidJson => {
+                return (StatusCode::BAD_REQUEST, "AI request body is not valid JSON")
+                    .into_response();
+            }
+            Self::NotInspected => {
+                return (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "AI request body could not be inspected",
+                )
+                    .into_response();
+            }
+            Self::Prompt(report) => report,
+        };
+        let threat = report
+            .threat_category
+            .unwrap_or(PromptThreatCategory::DirectJailbreak);
+        let err_body = serde_json::json!({
+            "error": "Blocked by Rullst LLM Security Firewall (Prompt Shield v2)",
+            "threat_type": threat.as_str(),
+            "matched_pattern": report.matched_pattern,
+            "status": 400
+        });
+        (StatusCode::BAD_REQUEST, axum::Json(err_body)).into_response()
+    }
+}
+
+/// The refusal of a body, if any.
+fn inspect_body(bytes: &[u8], declared_json: bool, client_ip: &str) -> Result<(), Refusal> {
+    match serde_json::from_slice::<serde_json::Value>(bytes) {
+        Ok(json) => find_unsafe_prompt(&json, client_ip)
+            .map_or(Ok(()), |report| Err(Refusal::Prompt(report))),
+        Err(_) if declared_json => Err(Refusal::InvalidJson),
+        Err(_) => Ok(()),
+    }
+}
+
+/// [`inspect_body`], for a large body on the blocking pool so that it does
+/// not hold up the other requests of a worker.
+async fn inspect_received(
+    bytes: &Bytes,
+    declared_json: bool,
+    client_ip: String,
+) -> Result<(), Refusal> {
+    if inspection::leaves_worker(bytes.len(), MAX_INLINE_BYTES) {
+        let bytes = bytes.clone();
+        inspection::on_pool(move || inspect_body(&bytes, declared_json, &client_ip))
+            .await
+            .unwrap_or(Err(Refusal::NotInspected))
+    } else {
+        inspect_body(bytes, declared_json, &client_ip)
+    }
+}
+
 /// Axum middleware that inspects the `"prompt"`, `"content"` and `"message"`
 /// fields of a JSON request body with [`LlmFirewall`].
 ///
@@ -310,9 +383,18 @@ fn inspect_prompt_value(value: &serde_json::Value, client_ip: &str) -> Option<Pr
 /// parse with `400`, and a blocked prompt with `400`. A body that is not JSON
 /// passes through uninspected.
 ///
+/// Since 13.1.0 a body over 64 KiB is parsed and inspected on Tokio's
+/// blocking pool, at most one per available CPU at once (at least two),
+/// counted together with the bodies [`RaspSecurityLayer`] inspects there.
+/// Further ones wait for a place in arrival order and without a time limit,
+/// holding their body, so put a request timeout outside this layer. A body
+/// whose inspection does not finish is refused with `503`.
+///
 /// A blocked prompt is attributed in telemetry to the request's
 /// `ConnectInfo<SocketAddr>` peer (the resolved client behind Core's trusted
 /// proxy layer), or to `unknown` when the server provides no peer address.
+///
+/// [`RaspSecurityLayer`]: crate::RaspSecurityLayer
 pub async fn ai_firewall_middleware(req: Request, next: Next) -> Response {
     let client_ip = req
         .extensions()
@@ -340,23 +422,8 @@ pub async fn ai_firewall_middleware(req: Request, next: Next) -> Response {
         }
     };
 
-    let parsed = serde_json::from_slice::<serde_json::Value>(&bytes);
-    if declared_json && parsed.is_err() {
-        return (StatusCode::BAD_REQUEST, "AI request body is not valid JSON").into_response();
-    }
-    if let Ok(json) = parsed
-        && let Some(report) = find_unsafe_prompt(&json, &client_ip)
-    {
-        let threat = report
-            .threat_category
-            .unwrap_or(PromptThreatCategory::DirectJailbreak);
-        let err_body = serde_json::json!({
-            "error": "Blocked by Rullst LLM Security Firewall (Prompt Shield v2)",
-            "threat_type": threat.as_str(),
-            "matched_pattern": report.matched_pattern,
-            "status": 400
-        });
-        return (StatusCode::BAD_REQUEST, axum::Json(err_body)).into_response();
+    if let Err(refusal) = inspect_received(&bytes, declared_json, client_ip).await {
+        return refusal.into_response();
     }
 
     let reconstructed_req = Request::from_parts(parts, axum::body::Body::from(bytes));
@@ -381,6 +448,9 @@ thread_local! {
         const { std::cell::Cell::new(None) };
 }
 
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::panic)]
+mod large_body_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
