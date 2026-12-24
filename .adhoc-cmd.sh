@@ -1,0 +1,1 @@
+bash .core.sh
