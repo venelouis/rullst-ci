@@ -1853,8 +1853,9 @@ while the connection's send buffer is full. Since 13.1.0 `Server` therefore
 closes, over HTTP/1.1, a connection that is waiting to write when its
 stream's maximum lifetime ends (`server/limits/stream_end.rs`), so a client
 that stopped reading no longer keeps its stream, its place in the connection
-count and its socket for as long as it stays connected. Such a client sees
-the connection close without the final chunk. `shutdown()`, revalidation and
+count and its socket for as long as it stays connected. Such a client, and
+one that reads slower than the stream sends, sees the connection close
+without the stream's last bytes and final chunk. `shutdown()`, revalidation and
 a queue that ran over do not reach a stream while its client is not reading:
 it ends at its lifetime, or earlier with `[server]
 response_write_timeout_seconds` or, in a shutdown, with
@@ -2272,8 +2273,8 @@ the same server-authoritative controls.
   that names it, never an error. Other tables, unknown tables and `[app]` are
   not checked. With none of the five settings
   set, `Server` serves with `axum::serve`, whose connections it only closes
-  itself at the end of a server-sent event stream that is not being read
-  (since 13.1.0, see `RealtimeSseConfig`). With any of them
+  itself when it is still waiting to write at the end of a server-sent event
+  stream (since 13.1.0, see `RealtimeSseConfig`). With any of them
   set it accepts connections with its own loop (`server/limits/connections.rs`),
   which speaks HTTP/1.1 with upgrades only: `axum::serve` also answers a
   client that opens with the HTTP/2 preface (HTTP/2 over cleartext) when the
@@ -5379,10 +5380,14 @@ provider](capital-custom-provider.md)); the
 * **Honeypot bans:** `HoneypotLayer` refuses every request for an exact trap
   path. Under `Server` with a `static/` directory it sees unmatched paths only
   when the application sets its own `.fallback(...)` before the layer; since
-  13.1.0 `Server` logs a start-up warning when a `HoneypotLayer` was built in
-  the process, `static/` exists and the router has neither a fallback nor a
-  route for every path. The warning does not notice a fallback added after
-  the layer. A direct hit bans the socket peer in this process (15 minutes and at
+  13.1.0, when `static/` exists, `Server` asks its router at start-up for each
+  trap path of the `HoneypotLayer`s in use, without running the application,
+  and logs a warning that names the first one neither a route nor a fallback
+  of the application takes, or that lies under `/static/`
+  (`server/unmatched.rs`); there is no warning when none is missed. It does
+  not know which routes a layer wraps, so it does not notice a fallback or a
+  route added after the layer, and it can name a trap of a layer that guards
+  another router of the process. A direct hit bans the socket peer in this process (15 minutes and at
   most 100,000 bans by default); a load a page initiated, or a navigation the
   person at the browser started, is refused but not banned. Since
   13.1.0-rc.2 (security fix) a ban covers the peer's IPv4 address, also when
