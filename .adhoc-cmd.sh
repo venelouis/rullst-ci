@@ -1,0 +1,1 @@
+bash .restore.sh
