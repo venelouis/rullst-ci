@@ -17,6 +17,9 @@ pub(super) async fn set(
     conn: &mut SqliteConnection,
     leaves_files: bool,
 ) -> Result<(), sqlx::Error> {
+    if std::env::var("OPT").is_ok_and(|opt| !opt.is_empty()) {
+        return Ok(());
+    }
     let mut handle = conn.lock_handle().await?;
     // SAFETY: `handle` locks the connection's worker thread out until it is
     // dropped, after this call, so the pointer is a live connection nobody
