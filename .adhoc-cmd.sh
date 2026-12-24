@@ -1,0 +1,1 @@
+rustup toolchain install 1.101.0 --profile minimal -c clippy -c rustfmt >/dev/null 2>&1; export RUSTUP_TOOLCHAIN=1.101.0; rustc --version; cargo test -p cargo-rullst --all-features --lib > out 2>&1; s=$?; grep -E 'test result|^error|FAILED' out | head -20; exit $s
