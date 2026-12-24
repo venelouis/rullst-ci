@@ -1,0 +1,1 @@
+set +e; sed -i "s/\"--ignored\"/\"--ignored\", \"--nocapture\"/" .github/check-connect-sql.py; for i in 1 2; do python3 .github/check-connect-sql.py > o 2>&1; grep -E "MEASURE|test result|panicked|^error" -A5 o; done
