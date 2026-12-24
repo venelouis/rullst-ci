@@ -28,7 +28,7 @@ impl StreamingAiProvider for OpenAiCompatibleProvider {
     where
         S: AiStreamSink,
     {
-        let messages = prepare_messages(messages).await?;
+        let messages = unless_cancelled(cancellation, prepare_messages(messages)).await?;
         if !self.capabilities.streaming {
             return Err(self.unsupported("incremental streaming"));
         }
