@@ -1,0 +1,1 @@
+cargo test -q -p rullst-security --test honeypot_unmatched_paths 2>&1 | grep -aE "test result|panicked|FAILED"; cargo test -q -p rullst-core --lib stream_end 2>&1 | grep -aE "test result|panicked|FAILED"
