@@ -294,14 +294,13 @@ impl SqlQuotaStore {
             let used = self
                 .usage_in(transaction, request.subject(), request.feature())
                 .await?;
-            // The limit did not refuse the update, or the claim would stay
-            // without its units if the caller committed.
-            if self.holds_its_rows()
-                && (used <= remaining_before
-                    || !self
-                        .delete_claim_in(transaction, request, &claim_token)
-                        .await?)
-            {
+            // On every database: a caller that commits must not keep a claim
+            // without its units.
+            let deleted = self
+                .delete_claim_in(transaction, request, &claim_token)
+                .await?;
+            // The limit did not refuse the update, or the claim is still there.
+            if self.holds_its_rows() && (used <= remaining_before || !deleted) {
                 return Err(QuotaError::StorageUnavailable.into());
             }
             return Err(QuotaError::LimitExceeded {

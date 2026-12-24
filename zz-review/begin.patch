@@ -1,0 +1,69 @@
+diff --git a/rullst-capital/src/sql_conflict.rs b/rullst-capital/src/sql_conflict.rs
+index f9229add9..3ba272d33 100644
+--- a/rullst-capital/src/sql_conflict.rs
++++ b/rullst-capital/src/sql_conflict.rs
+@@ -15,8 +15,7 @@ const ATTEMPTS: u32 = 10;
+ /// the transaction's first read; without that, repeated transactions wait for
+ /// each other's row locks instead. The stores decide with conditional updates
+ /// and unique keys, never with an earlier read, so both levels are exact.
+-const BEGIN_AGAIN: &str =
+-    "SET TRANSACTION ISOLATION LEVEL READ COMMITTED; START TRANSACTION READ WRITE";
++const BEGIN_AGAIN: &str = "SET TRANSACTION ISOLATION LEVEL READ COMMITTED";
+ 
+ /// The errors that ask to repeat the transaction: `ER_LOCK_DEADLOCK`, where
+ /// InnoDB already rolled it back, and MariaDB's `ER_CHECKREAD` for a row
+diff --git a/rullst-orm/src/pool/begin.rs b/rullst-orm/src/pool/begin.rs
+index d0124a7d1..f6c1f94c2 100644
+--- a/rullst-orm/src/pool/begin.rs
++++ b/rullst-orm/src/pool/begin.rs
+@@ -68,9 +68,23 @@ async fn open<DB: sqlx::Database>(
+     pool: &sqlx::Pool<DB>,
+     in_task: bool,
+     statement: Option<&'static str>,
+-) -> Result<sqlx::Transaction<'static, DB>, Failure> {
+-    let connection = pool.acquire().await.map_err(Failure::Database)?;
+-    let begin = sqlx::Transaction::begin(connection, statement.map(sqlx::SqlStr::from_static));
++) -> Result<sqlx::Transaction<'static, DB>, Failure>
++where
++    for<'c> &'c mut DB::Connection: sqlx::Executor<'c, Database = DB>,
++{
++    let mut connection = pool.acquire().await.map_err(Failure::Database)?;
++    // Two round trips: a server that kills the query between two statements
++    // of one packet announces a second answer and never sends it.
++    let begin = async move {
++        if let Some(statement) = statement {
++            let first = sqlx::raw_sql(sqlx::SqlStr::from_static(statement));
++            if let Err(error) = first.execute(&mut *connection).await {
++                connection.close_on_drop();
++                return Err(error);
++            }
++        }
++        sqlx::Transaction::begin(connection, None).await
++    };
+     let runtime = tokio::runtime::Handle::try_current()
+         .ok()
+         .filter(|_| in_task);
+@@ -110,7 +124,10 @@ pub(super) async fn begin(
+ // Used by `rullst-nexus`, `rullst-studio` and `rullst-capital`.
+ pub async fn begin_on<DB: sqlx::Database>(
+     pool: &sqlx::Pool<DB>,
+-) -> Result<sqlx::Transaction<'static, DB>, sqlx::Error> {
++) -> Result<sqlx::Transaction<'static, DB>, sqlx::Error>
++where
++    for<'c> &'c mut DB::Connection: sqlx::Executor<'c, Database = DB>,
++{
+     begin_on_with(pool, None).await
+ }
+ 
+@@ -120,7 +137,10 @@ pub async fn begin_on<DB: sqlx::Database>(
+ pub async fn begin_on_with<DB: sqlx::Database>(
+     pool: &sqlx::Pool<DB>,
+     statement: Option<&'static str>,
+-) -> Result<sqlx::Transaction<'static, DB>, sqlx::Error> {
++) -> Result<sqlx::Transaction<'static, DB>, sqlx::Error>
++where
++    for<'c> &'c mut DB::Connection: sqlx::Executor<'c, Database = DB>,
++{
+     match open(pool, pool_begins_in_task(pool), statement).await {
+         Ok(transaction) => Ok(transaction),
+         Err(Failure::Database(error)) => Err(error),

@@ -1,0 +1,24 @@
+diff --git a/rullst-core/src/db/backup/previous.rs b/rullst-core/src/db/backup/previous.rs
+index 9f1dcf16f..92386902a 100644
+--- a/rullst-core/src/db/backup/previous.rs
++++ b/rullst-core/src/db/backup/previous.rs
+@@ -117,11 +117,14 @@ async fn check_unused(
+     contents: Contents,
+     before: &LastWrites,
+ ) -> Result<(), SqliteBackupError> {
+-    let in_use = last_writes(target).await? != *before
+-        || match contents {
+-            Contents::EmptyWithSidecars => empty_in_use(target).await?,
+-            _ => in_use_now(target).await?,
+-        };
++    // The check of an empty file changes none of its files, so an application
++    // that wrote them until now is seen. Opening a damaged one can.
++    let in_use = match contents {
++        Contents::EmptyWithSidecars => {
++            empty_in_use(target).await? || last_writes(target).await? != *before
++        }
++        _ => last_writes(target).await? != *before || in_use_now(target).await?,
++    };
+     if in_use {
+         Err(in_use_error(target))
+     } else {
