@@ -1,0 +1,1 @@
+rustup toolchain install 1.101.0 --profile minimal -c clippy >/dev/null 2>&1; export RUSTUP_TOOLCHAIN=1.101.0; cargo clippy --workspace --all-features --all-targets --keep-going > out 2>&1 || true; grep -E "^(warning|error)" out | sort | uniq -c; grep -E "^ +--> " out | sort -u | head -40
