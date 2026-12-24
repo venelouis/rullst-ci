@@ -1,0 +1,1 @@
+cargo test -p rullst-core --features drivers-all --lib -- db::backup test_logging server::limits_drain 2>&1 | grep -E "^error|FAILED|test result|panicked|preserved|install_tests" -A2 | cut -c1-250 | tail -n 78
