@@ -8,13 +8,13 @@ use std::time::Duration;
 
 mod statements;
 
-#[cfg(any(feature = "axum", feature = "actix", test))]
-use statements::delete_claim_sql;
 use statements::{
     active_count_sql, claim_expiry_index_sql, claim_schema_sql, config_schema_sql,
     contains_claim_sql, delete_expired_sql, insert_claim_sql, insert_config_sql,
     lock_sqlite_config_sql, select_config_for_update_sql, select_config_sql, timestamp_sql,
 };
+#[cfg(any(feature = "axum", feature = "actix", test))]
+use statements::{delete_claim_sql, lock_mysql_claim_sql};
 
 /// SQL dialect used by [`SqlWebhookReplayStore`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -217,17 +217,65 @@ impl SqlWebhookReplayStore {
         accepted_at: u64,
     ) -> Result<(), CapitalError> {
         let accepted_at = to_i64(accepted_at)?;
-        // One statement that commits by itself: only a deadlock can refuse it.
-        repeat_conflicts(|_| async {
-            sqlx::query(delete_claim_sql(self.backend))
+        if self.backend == SqlWebhookBackend::Mysql {
+            return repeat_conflicts(|begin_statement| {
+                self.release_locked_claim(begin_statement, provider, key, accepted_at)
+            })
+            .await;
+        }
+        sqlx::query(delete_claim_sql(self.backend))
+            .bind(provider)
+            .bind(key)
+            .bind(accepted_at)
+            .execute(&self.pool)
+            .await
+            .map_err(|_| CapitalError::WebhookReplayStoreUnavailable)?;
+        Ok(())
+    }
+
+    /// [`Self::release_claim`] on MySQL and MariaDB. MariaDB can answer a
+    /// DELETE that `KILL QUERY` or `max_statement_time` stopped with zero rows
+    /// and no error, as if the claim were gone. So the claim is locked first:
+    /// one that was there and is not deleted is an error.
+    #[cfg(any(feature = "axum", feature = "actix", test))]
+    async fn release_locked_claim(
+        &self,
+        begin_statement: Option<&'static str>,
+        provider: &str,
+        key: &str,
+        accepted_at: i64,
+    ) -> Result<(), Failure<CapitalError>> {
+        let mut transaction = self.begin_with(begin_statement).await?;
+        let result = async {
+            let claimed = sqlx::query_scalar::<_, i64>(lock_mysql_claim_sql())
                 .bind(provider)
                 .bind(key)
                 .bind(accepted_at)
-                .execute(&self.pool)
+                .fetch_optional(&mut *transaction)
                 .await
                 .map_err(self.during())?;
-            Ok(())
-        })
+            if claimed.is_none() {
+                return Ok(());
+            }
+            let deleted = sqlx::query(delete_claim_sql(self.backend))
+                .bind(provider)
+                .bind(key)
+                .bind(accepted_at)
+                .execute(&mut *transaction)
+                .await
+                .map_err(self.during())?;
+            if deleted.rows_affected() == 1 {
+                Ok(())
+            } else {
+                Err(CapitalError::WebhookReplayStoreUnavailable.into())
+            }
+        }
+        .await;
+        finish(
+            transaction,
+            result,
+            CapitalError::WebhookReplayStoreUnavailable,
+        )
         .await
     }
 
@@ -308,10 +356,7 @@ impl SqlWebhookReplayStore {
 
     /// Reports a failed statement, and whether the transaction may be repeated.
     fn during(&self) -> impl FnOnce(sqlx::Error) -> Failure<CapitalError> + use<> {
-        Failure::during(
-            self.backend == SqlWebhookBackend::Mysql,
-            CapitalError::WebhookReplayStoreUnavailable,
-        )
+        Failure::during(CapitalError::WebhookReplayStoreUnavailable)
     }
 
     async fn record_key_in(
