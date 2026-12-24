@@ -15,6 +15,8 @@ const SCHEMA: [&str; 2] = [
     "CREATE TABLE IF NOT EXISTS rullst_connect_login_challenges (id_key TEXT PRIMARY KEY NOT NULL, provider TEXT NOT NULL, state TEXT NOT NULL, nonce TEXT, code_verifier TEXT NOT NULL, return_to TEXT, created_at BIGINT NOT NULL, expires_at BIGINT NOT NULL)",
     "CREATE INDEX IF NOT EXISTS rullst_connect_login_challenges_expiry ON rullst_connect_login_challenges (expires_at)",
 ];
+/// Held until the transaction ends by a save that may replace challenges.
+const SAVE_LOCK: &str = "SELECT pg_advisory_xact_lock(7212650481207635562)";
 const COUNT: &str = "SELECT COUNT(*) FROM rullst_connect_login_challenges";
 const DELETE_EXPIRED: &str = "DELETE FROM rullst_connect_login_challenges WHERE expires_at <= $1";
 /// Whether they have expired or not: the ones that have are deleted before.
@@ -51,11 +53,17 @@ impl sealed::Sealed for Postgres {
         limit: EntryLimit,
     ) -> Result<(), ChallengeError> {
         let mut transaction = pool
-            .begin()
+            .begin_with("BEGIN ISOLATION LEVEL READ COMMITTED")
             .await
             .map_err(|_| unavailable("begin challenge insert"))?;
         let result = async {
             let connection = &mut *transaction;
+            if limit.replaces_oldest {
+                sqlx::query(SAVE_LOCK)
+                    .execute(&mut *connection)
+                    .await
+                    .map_err(|_| unavailable("wait for concurrent saves"))?;
+            }
             if limit.is_reached(count(connection).await?) {
                 sqlx::query(DELETE_EXPIRED)
                     .bind(seconds(challenge.created_at()))
