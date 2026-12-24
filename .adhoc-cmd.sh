@@ -1,0 +1,1 @@
+cargo clippy -p rullst-core --all-targets -- -D warnings; cargo test -p rullst-core --lib -- limits stream_end sse; sed -i "s/end.set(response.extensions().get::<StreamEnd>().copied());/let _ = \&end;/" rullst-core/src/server/limits/stream_end.rs; echo WITHOUT-FIX; cargo test -p rullst-core --lib -- stream_end || true
