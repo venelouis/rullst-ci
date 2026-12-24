@@ -1,0 +1,68 @@
+#[path = "../ai/mod.rs"]
+mod ai;
+#[path = "../models/mod.rs"]
+mod models;
+use ai::chat_service::StatefulChat;
+use models::chat::{ChatMessage, ChatSession, unix_timestamp};
+use rullst::ai::{AiClient, providers::openai::OpenAiProvider};
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
+use std::task::{Context, Poll};
+use std::time::{Duration, Instant};
+struct MaxPoll<F>(Pin<Box<F>>, Duration);
+impl<F: Future> Future for MaxPoll<F> {
+    type Output = (F::Output, Duration);
+    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        let s = Instant::now();
+        let r = self.0.as_mut().poll(cx);
+        self.1 = self.1.max(s.elapsed());
+        r.map(|r| (r, self.1))
+    }
+}
+static LOCKED: AtomicUsize = AtomicUsize::new(0);
+fn slow(bytes: usize) -> String {
+    let head = format!("\u{200d}\u{1}{}", "![a ".repeat(63));
+    format!("{head}{}\n\n[l]: /x\n\n- a\n> q\n\nz\n", "[a]:\"t\"\n".repeat((bytes - 300) / 8))
+}
+fn med(mut v: Vec<Duration>) -> String { v.sort(); let n = v.len(); format!("p50 {:8.2?} p99 {:8.2?} max {:8.2?}", v[n / 2], v[n * 99 / 100], v[n - 1]) }
+async fn session(stored: Option<&str>) -> StatefulChat {
+    let mut s = ChatSession::new("s");
+    while s.save().await.is_err() { LOCKED.fetch_add(1, SeqCst); }
+    if let Some(t) = stored {
+        let mut m = ChatMessage { id: 0, session_id: s.id, role: "assistant".into(), content: t.into(), created_at: unix_timestamp(), snapshot: rullst::db::RowSnapshot::default() };
+        while m.save().await.is_err() { LOCKED.fetch_add(1, SeqCst); }
+    }
+    StatefulChat::new(s, AiClient::new(OpenAiProvider::new("mock_chat")))
+}
+async fn run(label: String) {
+    rullst::orm::Orm::init("sqlite://db.sqlite?mode=rwc").await.unwrap();
+    let t: Arc<str> = slow(65536).into();
+    let prose = "The quick brown fox isn't in a hurry; it reads the release notes, then writes a summary. ".repeat(60);
+    for (name, stored, text) in [("small message", None, "hello"), ("3 KB message", None, &prose[..3000]), ("slow 64 KB message", None, &*t), ("slow 64 KB in the history", Some(&*t), "next")] {
+        let (mut hold, mut all) = (vec![], vec![]);
+        for _ in 0..if text.len() + stored.map_or(0, str::len) > 60000 { 6 } else { 150 } {
+            let c = session(stored).await;
+            let s = Instant::now();
+            let (r, d) = MaxPoll(Box::pin(c.send(text)), Duration::ZERO).await;
+            r.unwrap(); hold.push(d); all.push(s.elapsed());
+        }
+        println!("chat {label:8} {name:26} holds its worker {} | whole call {}", med(hold), med(all));
+    }
+    for (name, stored, text) in [("slow message", None, t.clone()), ("slow history", Some(t.clone()), Arc::from("next"))] {
+        let stop = Arc::new(AtomicBool::new(false)); let done = Arc::new(AtomicUsize::new(0));
+        let hs: Vec<_> = (0..8).map(|_| { let (stored, text, stop, done) = (stored.clone(), text.clone(), stop.clone(), done.clone()); tokio::spawn(async move { while !stop.load(SeqCst) { let c = session(stored.as_deref()).await; if c.send(&text).await.is_ok() { done.fetch_add(1, SeqCst); } else { LOCKED.fetch_add(1, SeqCst); } } }) }).collect();
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let mut v = vec![]; let s0 = Instant::now();
+        // A tiny request: a new task, answered by whichever worker is free.
+        while s0.elapsed() < Duration::from_secs(12) { let s = Instant::now(); tokio::spawn(async { tokio::task::yield_now().await }).await.unwrap(); v.push(s.elapsed()); tokio::time::sleep(Duration::from_millis(3)).await; }
+        let r = done.load(SeqCst) as f64 / s0.elapsed().as_secs_f64();
+        stop.store(true, SeqCst); for h in hs { h.await.unwrap(); }
+        println!("chat {label:8} next to 8 people with a {name}: tiny request n {} {} | chats/s {r:.1} | \"database is locked\" {}", v.len(), med(v), LOCKED.swap(0, SeqCst));
+    }
+}
+fn main() {
+    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(4).enable_all().build().unwrap();
+    rt.block_on(async { tokio::spawn(run(std::env::args().nth(1).unwrap())).await.unwrap() });
+}
