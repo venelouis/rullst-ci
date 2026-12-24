@@ -1,0 +1,1 @@
+bash .all.sh
