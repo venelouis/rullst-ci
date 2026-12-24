@@ -3529,8 +3529,10 @@ client's object limit (`CloudStorageConfig::with_limits`) applies only to
 buffered `put`/`get`, which the record and index use. Before writing, a
 backup checks that the staging directory's filesystem has the pages in use
 available, local storage that the destination has the snapshot's size, and a
-restore that the target's directory has the snapshot's size plus the replaced
-file's size when it keeps a copy; a shortfall is
+restore that the target's directory has the snapshot's size plus, when it
+keeps a copy, the size of the replaced database and its `-wal`, `-shm` and
+`-journal` files (13.1.0-rc.2 and earlier counted only the database file); a
+shortfall is
 `SqliteBackupError::InsufficientSpace` (Unix `statvfs`, Windows
 `GetDiskFreeSpaceExW`; other platforms are not checked, and the check does not
 reserve the space).
@@ -3550,6 +3552,15 @@ finish and close their SQLite connections before the file is removed, because
 Windows cannot delete a file SQLite holds open. If the runtime shuts down
 during those checks, the task is dropped with them and the temporary file can
 remain on Windows (a leftover `.rullst-restore-<id>.tmp` can be deleted).
+A restore that fails leaves the files of a database SQLite cannot read as they
+were, `-wal` included: it copies a file without a SQLite header before SQLite
+opens it, does not open an empty file that has sidecar files, and turns off
+SQLite's own checkpoint and `-wal` deletion on the connection that checks the
+database. A safety copy that fails removes what it wrote. When no database
+existed, a restore renames leftover sidecar files aside only while an empty
+directory holds the database's name, so it never moves the `-wal` of a
+database an application creates meanwhile, and never puts a leftover beside
+one.
 Records keep their 13.1.0-rc.1 fields, unknown fields are ignored on read, and
 the snapshot is a plain SQLite file: rc.1 snapshots restore with this code,
 and snapshots taken now restore with rc.1 within rc.1's own size limits (it
@@ -5069,7 +5080,16 @@ transaction with `SqlQuotaStore::begin` (since 13.1.0), call
 and commit once. `begin` returns a `Transaction<'static, Any>` on the store's
 pool or `QuotaError::StorageUnavailable`; unlike `pool().begin()` on
 MySQL/MariaDB, dropping it at any wait never returns the connection to the pool
-inside a transaction. Trusted middleware
+inside a transaction. MySQL and MariaDB can refuse one of several
+concurrent transactions on a subject, to end a deadlock (error 1213) or, on
+MariaDB since 11.6.2, because a row changed since the transaction's snapshot
+(error 1020). Since 13.1.0 `reserve` and `release` repeat the refused
+transaction, which changed nothing, at most nine times, at `READ COMMITTED` or,
+where `binlog_format=STATEMENT` does not allow that, at the server's own
+isolation level; after that, and for any other failure, they return
+`StorageUnavailable`. A commit that fails is not repeated, and neither is a
+caller's own transaction: roll it back and run it again from its first
+statement. Trusted middleware
 must establish membership and active tenant before constructing the subject.
 Plan/webhook reconciliation, migrations and custom/non-relational stores remain
 explicit application work.
