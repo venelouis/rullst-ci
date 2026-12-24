@@ -1,0 +1,2 @@
+for v in 10.11 11.4 11.8 12; do docker run -d --name m$v -e MARIADB_ROOT_PASSWORD=p -e MARIADB_DATABASE=t mariadb:$v >/dev/null 2>&1; done; sleep 60
+for v in 10.11 11.4 11.8 12; do echo "== $v"; for d in "role TEXT CHECK(role IN ('system','user')) NOT NULL" "role TEXT NOT NULL CHECK(role IN ('system','user'))"; do docker exec -i m$v mariadb -uroot -pp t -N -e "SELECT version(); DROP TABLE IF EXISTS c; CREATE TABLE IF NOT EXISTS c (id INTEGER PRIMARY KEY AUTO_INCREMENT, $d); SELECT 'ok';" 2>&1 | cut -c1-200; done; done
