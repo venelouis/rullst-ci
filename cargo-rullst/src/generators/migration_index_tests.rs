@@ -418,3 +418,175 @@ fn each_get_migrations_of_the_file_is_named() {
         "pub fn get_migrations() -> L {\n    all()\n}\nmod tests {\n    use super::m1_a;\n}\n";
     assert!(left_alone(tested, &["m1_a"], &["m1_a"]).unwrap().0);
 }
+
+struct Rng(u64);
+impl Rng {
+    fn n(&mut self, n: usize) -> usize {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 % n as u64) as usize
+    }
+    fn pick<'a>(&mut self, all: &[&'a str]) -> &'a str {
+        all[self.n(all.len())]
+    }
+}
+
+
+fn rv_follow(source: &str, text: &str) -> Result<String, String> {
+    let mut lines: Vec<String> = source.split('\n').map(str::to_owned).collect();
+    let mut todo: Vec<String> = Vec::new();
+    for l in text.lines() { if l.starts_with("- ") { todo.push(l.to_owned()); } else { let t = todo.last_mut().ok_or("no step")?; t.push('\n'); t.push_str(l); } }
+    for step in todo {
+        let mut parts = step.splitn(2, '\n');
+        let head = parts.next().unwrap(); let code: Vec<&str> = parts.next().unwrap_or("").lines().map(str::trim).collect();
+        let line = || head.split("on line ").nth(1).and_then(|r| r.split(|c: char| !c.is_ascii_digit()).next()).and_then(|n| n.parse::<usize>().ok()).ok_or(format!("no line: {head}"));
+        if head.contains("At the top") { let at = lines.iter().position(|l| !l.trim_start().starts_with("//")).unwrap_or(0); for c in code.iter().rev() { lines.insert(at, (*c).to_owned()); } }
+        else if head.contains("After the declaration of") { let n = line()?; let name = head.split('`').nth(1).unwrap(); let l = &mut lines[n-1]; let at = l.find(&format!("mod {name};")).ok_or(format!("decl not on line: {head} / {l}"))? + name.len() + 5; l.insert_str(at, &format!("\n{}\n", code.join("\n"))); }
+        else if head.contains("Between the brackets") { let n = line()?; let l = &mut lines[n-1]; let at = l.find("vec!").ok_or("vec")? + 5; l.insert_str(at, &code.join(" ")); }
+        else if head.starts_with("- After `") { let n = line()?; let x = head.split('`').nth(1).unwrap(); let l = &mut lines[n-1]; let at = l.rfind(x).ok_or(format!("PLACE not on line: {head} / {l}"))? + x.len(); l.insert_str(at, &format!(" {}", code.join(" "))); }
+        else if head.contains("is gone") || head.starts_with("- Line ") { }
+        else { return Err(format!("MANUAL {head}")); }
+        let joined = lines.join("\n"); let _ = &joined;
+    }
+    Ok(lines.join("\n"))
+}
+
+#[test]
+fn rv_fuzz() {
+    let names = ["m1_a", "m2_b", "m3_c", "m4_d", "m5_e", "m6_f"];
+    let count: usize = std::env::var("RV_N").ok().and_then(|n| n.parse().ok()).unwrap_or(1000);
+    let start: u64 = std::env::var("RV_S").ok().and_then(|n| n.parse().ok()).unwrap_or(1);
+    let mut kinds: std::collections::BTreeMap<String, usize> = Default::default();
+    for seed in start..start + count as u64 {
+        let mut r = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+        let backend = if r.n(2) == 0 { SQLX } else { TURSO };
+        let mut k = 0;
+        let mut marks: Vec<String> = Vec::new();
+        let mut mark = |marks: &mut Vec<String>| { k += 1; let m = format!("K{k}K"); marks.push(m.clone()); m };
+        let on_disk: Vec<String> = names.iter().filter(|_| r.n(4) != 0).map(|n| (*n).to_owned()).collect();
+        let added: Vec<String> = on_disk.iter().filter(|_| r.n(3) == 0).cloned().collect();
+        let mut src = String::new();
+        if r.n(3) == 0 { src += &format!("// é ] vec![ m6_f {}\n", mark(&mut marks)); }
+        let decl: Vec<&str> = { let mut d: Vec<&str> = names.iter().copied().filter(|_| r.n(3) != 0).collect(); if r.n(5) == 0 { d.reverse(); } d };
+        let plain = r.n(3) == 0;
+        for d in &decl {
+            if plain { src += &format!("pub mod {d};\n"); continue; }
+            match r.n(8) { 0 => src += &format!("pub mod seeds{}; ", r.n(1000000)), 1 => src += &format!("// 🦀 {} mod m5_e;\n", mark(&mut marks)), 2 => src += &format!("/* [ {} */ ", mark(&mut marks)), 3 => src += "\n", _ => {} }
+            src += r.pick(&["pub mod ", "mod ", "pub(crate) mod ", "#[allow(dead_code)]\npub mod ", "#[cfg_attr(unix, path = \"z.rs\")] pub mod "]);
+            src += d; src += ";";
+            match r.n(6) { 0 => src += &format!(" // {} ]\n", mark(&mut marks)), 1 => src += &format!(" /* {}\n ) */\n", mark(&mut marks)), 2 => src += " ", _ => src += "\n" }
+        }
+        // Names elsewhere: code counts, comments and strings must not.
+        let mut elsewhere: Vec<&str> = Vec::new();
+        for n in names {
+            match r.n(24) {
+                0 => { src += &format!("\nuse self::{n}::MigrationImpl as U{n};\n"); elsewhere.push(n); }
+                1 => { src += &format!("\nfn f{n}() -> M {{ Box::new({n}::MigrationImpl) }}\n"); elsewhere.push(n); }
+                2 => { src += &format!("\nconst S{n}: &str = \"{n} {}\";\n", mark(&mut marks)); }
+                3 => { src += &format!("\n/// See {n}. {}\nconst D{n}: u8 = 1;\n", mark(&mut marks)); }
+                4 => { src += &format!("\n// {n}::MigrationImpl {}\n", mark(&mut marks)); }
+                5 => { src += &format!("\nmod tests {{ use super::{n}; }}\n"); }
+                6 => { src += &format!("\nregister!([{n}]);\n"); elsewhere.push(n); }
+                _ => {}
+            }
+        }
+        src += r.pick(&["\n", "", "\n\n"]);
+        let shape = r.n(7);
+        if plain && shape < 3 {
+            let list: Vec<String> = decl.iter().map(|d| (*d).to_owned()).collect();
+            src += "\n"; src += &get_migrations(&list, backend);
+        } else {
+            if r.n(3) == 0 { src += &format!("/// Doc [ {}\n", mark(&mut marks)); }
+            src += "pub fn get_migrations() -> L {"; src += r.pick(&["\n    ", " ", "\n\t"]);
+            if r.n(4) == 0 { src += &format!("// {} vec![ m4_d\n    ", mark(&mut marks)); }
+            let ok = r.n(2) == 0;
+            let own = shape == 6 || shape == 5;
+            src += if own { r.pick(&["let mut all: L = ", "let t = \"m3_c\"; let mut all = ", "extra(vec![1]); let mut all = "]) } else if ok { "Ok(" } else { "" };
+            let (o, c) = [("[", "]"), ("(", ")"), ("[", "]")][r.n(3)];
+            src += "vec!"; src += o;
+            let comment = |r: &mut Rng, src: &mut String, marks: &mut Vec<String>, mark: &mut dyn FnMut(&mut Vec<String>) -> String| {
+                match r.n(9) {
+                    0 => *src += &format!(" // {} Box::new(m2_b::MigrationImpl), ]\n        ", mark(marks)),
+                    1 => *src += &format!(" /* {} , */ ", mark(marks)),
+                    2 => *src += &format!(" /* {}\n /* , ] */ */\n    ", mark(marks)),
+                    3 | 4 => *src += " ", 5 => {}
+                    6 => *src += &format!("\n        // {}\n        ", mark(marks)),
+                    _ => *src += "\n        ",
+                }
+            };
+            let mut listed: Vec<&str> = names.iter().copied().filter(|_| r.n(3) != 0).collect();
+            if r.n(5) == 0 { listed.reverse(); }
+            if r.n(12) == 0 { listed.clear(); }
+            let mut entries: Vec<String> = Vec::new();
+            for l in listed {
+                if r.n(5) == 0 { let m = mark(&mut marks); entries.push(match r.n(5) { 0 => format!("own(r#\"{m} ], m1_a \" ,\"#)"), 1 => format!("wrap(vec![x({m}), vec![]])"), 2 => format!("{{ let a = [1, 2]; {m}(a) }}"), 3 => format!("own!({m}, ']', 'é')"), _ => format!("Box::new(plugin::{m})") }); }
+                entries.push(match r.n(8) { 0 => format!("Box::new(Slow({l}::MigrationImpl))"), 1 => format!("Box::new( {l}::MigrationImpl, )"), 2 => format!("{l}::migration()?"), _ => entry(l, backend) });
+            }
+            let last = entries.len();
+            for (i, e) in entries.iter().enumerate() {
+                comment(&mut r, &mut src, &mut marks, &mut mark); src += e;
+                if i + 1 < last || r.n(2) == 0 { if std::env::var("RV_C").is_ok() && r.n(6) == 0 { comment(&mut r, &mut src, &mut marks, &mut mark); } src += ","; }
+            }
+            comment(&mut r, &mut src, &mut marks, &mut mark);
+            src += c; if own { src += ";\n    all.extend(plugin::migrations()); all"; } else if ok { src += ")"; }
+            src += r.pick(&["\n}\n", " }", "\n    // end\n}\n"]);
+        }
+        if r.n(6) == 0 { src += &format!("\nfn tail() {{}} // {}\n", mark(&mut marks)); }
+        if let Err(e) = syn::parse_file(&src) { panic!("bad source {e} {src}"); }
+        let mut fail = |why: &str, out: &str| { let c = kinds.entry(why.chars().take(24).collect()).or_insert(0); *c += 1; if *c <= 3 && !why.starts_with(' ') && why != " followed" { eprintln!("#### {why} seed {seed} {backend:?} disk {on_disk:?} added {added:?}\n{src}\n---->\n{out}\n"); } };
+        let out = match render(Some(&src), &on_disk, backend) { Ok(o) => o, Err(e) => { fail(&format!("ERR {e}"), ""); continue; } };
+        let seq = |s: &str| { let mut p: Vec<(usize, &String)> = marks.iter().filter_map(|m| s.find(m.as_str()).map(|a| (a, m))).collect(); p.sort(); p.into_iter().map(|(_, m)| m.clone()).collect::<Vec<_>>() };
+        if seq(&out) != seq(&src) { fail("LOST/REORDERED", &out); continue; }
+        let list = |s: &str| -> Option<Vec<String>> { let f = syn::parse_file(s).unwrap(); let fs = functions(&f); let l = whole_body(fs[0])?; let t: TokenStream = s[l.inside].parse().unwrap(); let p = syn::parse::Parser::parse2(Punctuated::<Expr, Token![,]>::parse_terminated, t).unwrap(); Some(p.iter().map(|e| squash(&e.to_token_stream().to_string())).collect()) };
+        let decls = |s: &str| -> Vec<String> { syn::parse_file(s).unwrap().items.iter().filter_map(|i| match i { Item::Mod(m) => Some(m.ident.to_string()), _ => None }).collect() };
+        let has = |e: &str, n: &str| e.contains(&format!("{n}::"));
+        let mut it = out.chars(); let sub = src.chars().all(|c| it.any(|o| o == c));
+        let (a, b) = (list(&src), list(&out));
+        if out == src { *kinds.entry(" same".into()).or_insert(0) += 1; } else { fail_or(&mut kinds, sub); }
+        let mut fail = |why: &str, out: &str| { let c = kinds.entry(why.chars().take(24).collect()).or_insert(0); *c += 1; if *c <= 3 && !why.starts_with(' ') && why != " followed" { eprintln!("#### {why} seed {seed} {backend:?} disk {on_disk:?} added {added:?}\n{src}\n---->\n{out}\n"); } };
+        if let (Some(a), Some(b)) = (&a, &b) {
+            let code = |e: &String| e.replace("m1_a \"", "");
+            let regen = *b == on_disk.iter().map(|n| squash(&entry(n, backend))).collect::<Vec<_>>();
+            if sub && !regen {
+                if !b.starts_with(a) { fail("ENTRIES CHANGED", &out); }
+                let want: Vec<String> = on_disk.iter().filter(|n| !a.iter().any(|e| has(&code(e), n)) && !elsewhere.iter().any(|e| e == n)).map(|n| squash(&entry(n, backend).replace(' ', ""))).collect();
+                if b.len() >= a.len() && b[a.len()..] != want[..] { fail("WRONG ADDED", &format!("{out}\nwant {want:?}")); }
+            } else {
+                let want: Vec<String> = on_disk.iter().map(|n| squash(&entry(n, backend))).collect();
+                if *b != want { fail("REGEN WRONG", &out); }
+                if !elsewhere.is_empty() { fail(" regen with elsewhere", &out); }
+            }
+            for n in names { let c = |l: &Vec<String>| l.iter().filter(|e| has(&code(e), n)).count(); if c(b) > 1 && c(b) > c(a) { fail("DUP", &out); } }
+        } else if out != src { fail("OWN BODY CHANGED", &out); }
+        let (da, db) = (decls(&src), decls(&out));
+        for n in names { let c = |l: &Vec<String>| l.iter().filter(|e| *e == n).count(); if c(&db) > 1 { fail("DECL DUP", &out); } if sub && c(&db) < c(&da) { fail("DECL LOST", &out); } }
+        if render(Some(&out), &on_disk, backend).unwrap() != out { fail("NOT IDEMPOTENT", &out); }
+        if src.contains('\n') { let c = render(Some(&src.replace('\n', "\r\n")), &on_disk, backend).unwrap(); if c != out.replace('\n', "\r\n") { fail("CRLF", &c); } }
+        // Every migration on disk is in the function, or a message names it.
+        let left = steps(&out, &on_disk, &added, backend);
+        let text = left.as_ref().map_or("", |s| s.text.as_str());
+        let f = syn::parse_file(&out).unwrap();
+        for n in &on_disk {
+            let body = functions(&f)[0].block.to_token_stream().to_string().replace("m1_a \"", "").replace("\"m3_c\"", "");
+            let listed = body.contains(&format!("{n} ::"));
+            let declared = decls(&out).iter().any(|d| d == n);
+            if !listed && !text.contains(n.as_str()) { fail("SILENT not listed", &format!("{out}\n{text}")); }
+            if !listed && added.contains(n) && !elsewhere.iter().any(|e| e == n) && !left.as_ref().is_some_and(|s| s.required) { fail("NOT REQUIRED", &out); }
+            if !declared && !elsewhere.iter().any(|e| e == n) && !text.contains(&format!("pub mod {n};")) { fail("SILENT not declared", &format!("{out}\n{text}")); }
+        }
+        if let Some(s) = &left { if s.required {
+            match rv_follow(&out, text) {
+                Err(e) => fail(&(if e.starts_with("MANUAL") { " manual".to_owned() } else { format!("FOLLOW {e}") }), &format!("{out}\n{text}")),
+                Ok(done) => { if syn::parse_file(&done).is_err() { fail("FOLLOWED DOES NOT PARSE", &format!("{out}\n{text}\n==>\n{done}")); } else {
+                    if let Some(s) = steps(&done, &on_disk, &added, backend) { if s.required { fail("FOLLOWED STILL REQUIRED", &format!("{text}\n==>\n{done}\n{}", s.text)); } }
+                    if seq(&done) != seq(&src) { fail("FOLLOWED REORDERED", &done); }
+                    fail(" followed", ""); } }
+            }
+        } }
+    }
+    eprintln!("cases {count} {kinds:?}");
+    assert!(kinds.keys().all(|k| k.starts_with(' ')), "failures");
+}
+
+fn fail_or(kinds: &mut std::collections::BTreeMap<String, usize>, sub: bool) { *kinds.entry(if sub { " appended" } else { " regenerated" }.into()).or_insert(0) += 1; }
