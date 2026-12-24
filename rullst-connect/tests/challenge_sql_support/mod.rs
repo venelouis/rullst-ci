@@ -113,7 +113,62 @@ pub async fn exercise<DB: ChallengeDatabase>(pool: sqlx::Pool<DB>) {
     assert_eq!(purge.count().await.unwrap(), 0);
 
     concurrent_takes_have_one_winner(purge).await;
-    a_full_store_serves_every_concurrent_save(pool).await;
+    a_full_store_serves_every_concurrent_save(pool.clone()).await;
+    measure(pool).await;
+}
+
+async fn measure<DB: ChallengeDatabase>(pool: sqlx::Pool<DB>) {
+    use std::collections::BTreeMap;
+    let connections = u64::from(pool.options().get_max_connections());
+    for limit in [5_u32, 30] {
+        let store = SqlChallengeStore::open(pool.clone(), limit)
+            .await
+            .unwrap()
+            .replace_oldest_when_full();
+        let (mut most, mut after, mut next, mut then) =
+            (0, BTreeMap::new(), BTreeMap::new(), BTreeMap::new());
+        for round in 0..150_u64 {
+            for offset in 0..u64::from(limit) {
+                store
+                    .save(&challenge(NOW, NOW + 100 + offset))
+                    .await
+                    .unwrap();
+            }
+            let start = std::sync::Arc::new(tokio::sync::Barrier::new(64));
+            let saves: Vec<_> = (0..64)
+                .map(|offset| {
+                    let (store, start) = (store.clone(), start.clone());
+                    tokio::spawn(async move {
+                        start.wait().await;
+                        store
+                            .save(&challenge(NOW, NOW + 200 + (offset * 7 + round) % 64))
+                            .await
+                            .is_ok()
+                    })
+                })
+                .collect();
+            while !saves.iter().all(|save| save.is_finished()) {
+                most = most.max(store.count().await.unwrap());
+            }
+            for save in saves {
+                save.await.unwrap();
+            }
+            let count = store.count().await.unwrap();
+            most = most.max(count);
+            *after.entry(count).or_insert(0) += 1;
+            store.save(&challenge(NOW, NOW + 400)).await.unwrap();
+            *next.entry(store.count().await.unwrap()).or_insert(0) += 1;
+            for _ in 0..limit {
+                store.save(&challenge(NOW, NOW + 400)).await.unwrap();
+            }
+            *then.entry(store.count().await.unwrap()).or_insert(0) += 1;
+        }
+        store.purge_expired(NOW + 600, 1000).await.unwrap();
+        println!(
+            "MEASURE {} limit={limit} connections={connections} most={most} after={after:?} next={next:?} then={then:?}",
+            std::any::type_name::<DB>()
+        );
+    }
 }
 
 /// Saves that make room at the same time, while the oldest challenge is
