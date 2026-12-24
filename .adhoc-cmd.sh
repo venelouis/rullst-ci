@@ -1,0 +1,1 @@
+cargo test -p rullst-core --lib --features orm,rullst-orm/strict-sqlite -- known_keys warning_tests limits_tests server_limits; cargo test -p rullst-core --lib known_keys; cargo test -p cargo-rullst --bins --lib -- rullst_toml deploy_doctor; cargo clippy -p rullst-core -p cargo-rullst --all-targets -- -D warnings
