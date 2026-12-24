@@ -363,3 +363,128 @@ fn declarations_change_line_by_line() {
         "{updated}"
     );
 }
+
+struct Rng(u64);
+impl Rng {
+    fn n(&mut self, n: usize) -> usize {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 % n as u64) as usize
+    }
+    fn pick<'a>(&mut self, all: &[&'a str]) -> &'a str {
+        all[self.n(all.len())]
+    }
+}
+
+#[test]
+fn rv_fuzz() {
+    let names = ["m1_a", "m2_b", "m3_c", "m4_d", "m5_e", "m6_f"];
+    let count: usize = std::env::var("RV_N").ok().and_then(|n| n.parse().ok()).unwrap_or(20000);
+    let mut bad = 0;
+    let mut own = 0;
+    let mut kinds: std::collections::BTreeMap<String, usize> = Default::default();
+    for seed in 1..=count as u64 {
+        let mut r = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+        let backend = if r.n(2) == 0 { SQLX } else { TURSO };
+        let mut k = 0;
+        let mut marks: Vec<String> = Vec::new();
+        let mut mark = |marks: &mut Vec<String>| { k += 1; let m = format!("K{k}K"); marks.push(m.clone()); m };
+        let on_disk: Vec<String> = names.iter().filter(|_| r.n(3) != 0).map(|n| (*n).to_owned()).collect();
+        let mut src = String::new();
+        if r.n(3) == 0 { src += &format!("// é ] vec![ {}\n", mark(&mut marks)); }
+        if r.n(6) == 0 { src += &format!("#![allow(dead_code)] // {}\n", mark(&mut marks)); }
+        let mut decl: Vec<&str> = names.iter().copied().filter(|_| r.n(3) != 0).collect();
+        if r.n(4) == 0 { decl.reverse(); }
+        for d in &decl {
+            match r.n(8) {
+                0 => src += &format!("pub mod seeds{}; ", r.n(1000000)),
+                1 => src += &format!("// 🦀 {}\n", mark(&mut marks)),
+                2 => src += &format!("/* [ {} */ ", mark(&mut marks)),
+                3 => src += "\n",
+                _ => {}
+            }
+            src += r.pick(&["pub mod ", "mod ", "pub(crate) mod ", "#[allow(dead_code)]\npub mod "]);
+            src += d; src += ";";
+            match r.n(6) {
+                0 => src += &format!(" // {} ]\n", mark(&mut marks)),
+                1 => src += &format!(" /* {}\n ) */\n", mark(&mut marks)),
+                2 => src += " ",
+                _ => src += "\n",
+            }
+        }
+        if r.n(2) == 0 { src += &format!("\npub mod seeds; // {}\n", mark(&mut marks)); }
+        src += r.pick(&["\n", "", "\n\n"]);
+        if r.n(3) == 0 { src += &format!("/// Doc [ {}\n", mark(&mut marks)); }
+        src += "pub fn get_migrations() -> L {";
+        src += r.pick(&["\n    ", " ", "\n\t"]);
+        if r.n(4) == 0 { src += &format!("// {} vec![\n    ", mark(&mut marks)); }
+        let ok = r.n(2) == 0;
+        if ok { src += "Ok("; }
+        let (o, c) = [("[", "]"), ("(", ")"), ("[", "]")][r.n(3)];
+        src += "vec!"; src += o;
+        let comment = |r: &mut Rng, src: &mut String, marks: &mut Vec<String>, mark: &mut dyn FnMut(&mut Vec<String>) -> String| {
+            match r.n(9) {
+                0 => *src += &format!(" // {} Box::new(m9_z::MigrationImpl), ]\n        ", mark(marks)),
+                1 => *src += &format!(" /* {} , */ ", mark(marks)),
+                2 => *src += &format!(" /* {}\n /* , ] */ */\n    ", mark(marks)),
+                3 | 4 => *src += " ",
+                5 => {}
+                6 => *src += &format!("\n        // {}\n        ", mark(marks)),
+                _ => *src += "\n        ",
+            }
+        };
+        let mut before: Vec<String> = Vec::new();
+        let mut listed: Vec<&str> = names.iter().copied().filter(|_| r.n(3) != 0).collect();
+        if r.n(5) == 0 { listed.reverse(); }
+        let mut entries: Vec<String> = Vec::new();
+        for l in listed {
+            if r.n(5) == 0 {
+                let m = mark(&mut marks);
+                entries.push(match r.n(5) {
+                    0 => format!("own(r#\"{m} ], \" ,\"#)"),
+                    1 => format!("wrap(vec![x({m}), vec![]])"),
+                    2 => format!("{{ let a = [1, 2]; {m}(a) }}"),
+                    3 => format!("own!({m}, ']', 'é')"),
+                    _ => format!("Box::new(plugin::{m})"),
+                });
+            }
+            entries.push(match r.n(8) { 0 => format!("Box::new(Slow({l}::MigrationImpl))"), 1 => format!("Box :: new( {l}::MigrationImpl, )"), 2 => format!("{l}::migration()?"), _ => entry(l, backend) });
+        }
+        // Marks must be recorded in text order, so write entries while adding comments.
+        let mut order_ok = true;
+        let last = entries.len();
+        for (i, e) in entries.iter().enumerate() {
+            comment(&mut r, &mut src, &mut marks, &mut mark);
+            src += e; before.push(e.clone());
+            if i + 1 < last || r.n(2) == 0 { if std::env::var("RV_C").is_ok() && r.n(6) == 0 { comment(&mut r, &mut src, &mut marks, &mut mark); } src += ","; }
+        }
+        comment(&mut r, &mut src, &mut marks, &mut mark);
+        src += c; if ok { src += ")"; }
+        src += r.pick(&["\n}\n", " }", "\n    // end\n}\n"]);
+        if r.n(4) == 0 { src += &format!("\n#[cfg(test)]\nmod tests {{ /* {} */ }}\n", mark(&mut marks)); }
+        order_ok &= true; let _ = order_ok;
+        if syn::parse_file(&src).is_err() { panic!("bad seed source {src}"); }
+        let mut fail = |why: &str, out: &str| { bad += 1; *kinds.entry(why.to_owned()).or_insert(0) += 1; if bad <= 8 { eprintln!("#### {why} seed {seed} disk {on_disk:?}\n{src}\n---->\n{out}\n"); } };
+        let out = match render(Some(&src), &on_disk, backend) { Ok(o) => o, Err(e) => { fail(&format!("ERR {e}"), ""); continue; } };
+        if out == src { own += 1; }
+        // every mark kept, in the same order
+        let seq = |s: &str| { let mut p: Vec<(usize, &String)> = marks.iter().filter_map(|m| s.find(m.as_str()).map(|a| (a, m))).collect(); p.sort(); p.into_iter().map(|(_, m)| m.clone()).collect::<Vec<_>>() };
+        if seq(&out) != seq(&src) { fail("LOST/REORDERED", &out); continue; }
+        let list = |s: &str| -> Vec<String> { let f = syn::parse_file(s).unwrap(); match function(&f) { Function::List(_, l) => l.items_text(), _ => vec!["OWN".into()] } };
+        let (a, b) = (list(&src), list(&out));
+        let is_gen = |e: &String| names.iter().find(|n| squash(e) == format!("Box::new({n}::MigrationImpl)") || squash(e) == format!("{n}::migration()?")).copied();
+        let expected_kept: Vec<_> = a.iter().filter(|e| is_gen(e).is_none_or(|n| on_disk.iter().any(|d| d == n))).cloned().collect();
+        let mut added = b.clone();
+        let mut at = 0;
+        for e in &expected_kept { match added[at..].iter().position(|x| x == e) { Some(p) => { added.remove(at + p); at += p; } None => { fail("ENTRY LOST", &out); break; } } }
+        for e in &added { if is_gen(e).is_none_or(|n| a.iter().any(|x| x.contains(n))) { fail("DUP/UNKNOWN", &out); } }
+        for n in &on_disk { if b.iter().filter(|e| e.contains(n.as_str())).count() != 1 { fail("NOT ONCE", &out); } if out.matches(&format!("mod {n};")).count() != 1 { fail("MOD NOT ONCE", &out); } }
+        for n in names { if !on_disk.iter().any(|d| d == n) && out.contains(&format!("mod {n};")) { fail("MOD STAYS", &out); } }
+        if a.iter().filter_map(is_gen).is_sorted() && !b.iter().filter_map(is_gen).is_sorted() { fail("ORDER", &out); }
+        if render(Some(&out), &on_disk, backend).unwrap() != out { fail("NOT IDEMPOTENT", &out); }
+        if src.contains('\n') { let c = render(Some(&src.replace('\n', "\r\n")), &on_disk, backend).unwrap(); if c != out.replace('\n', "\r\n") { fail("CRLF", &c); } }
+    }
+    eprintln!("cases {count} bad {bad} unchanged {own} {kinds:?}");
+    assert_eq!(bad, 0);
+}

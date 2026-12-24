@@ -79,6 +79,11 @@ impl List {
         })
     }
 
+    #[cfg(test)]
+    pub(super) fn items_text(&self) -> Vec<String> {
+        self.items.iter().map(|i| squash(&i.tokens.to_string())).collect()
+    }
+
     pub(super) fn generated_modules(&self) -> Vec<String> {
         self.items
             .iter()
