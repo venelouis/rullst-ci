@@ -1,0 +1,1 @@
+bash .lost.sh new
