@@ -77,7 +77,7 @@ hex = { workspace = true, optional = true }
 sqlx = { workspace = true, optional = true, features = ["runtime-tokio"] }
 
 [dev-dependencies]
-tokio = { workspace = true, features = ["macros", "rt-multi-thread", "process", "io-std"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "process", "io-std", "test-util"] }
 tempfile = "3"
 criterion = { workspace = true, features = ["async_tokio"] }
 # Only the differential test of the ES256 checks (es256_differential_tests.rs)
