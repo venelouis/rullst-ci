@@ -363,3 +363,68 @@ async fn a_wal_without_room_for_its_copy_stops_the_restore_before_it_writes() {
         .unwrap();
     let _ = std::fs::remove_dir_all(root);
 }
+
+/// Short-lived writers while the safety copy is made: what they committed
+/// before it was done must be in it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn opt_no_commit_during_the_copy_is_lost() {
+    let root = super::tests::temp_dir("preserved-writers");
+    let target = root.join("app.db");
+    let mut conn = open(&target).await;
+    run(&mut conn, &[
+        "PRAGMA journal_mode = WAL",
+        "CREATE TABLE big (body BLOB)",
+        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 3000) INSERT INTO big SELECT randomblob(40000) FROM n",
+        "CREATE TABLE writes (id INTEGER PRIMARY KEY)",
+    ]).await;
+    conn.close().await.unwrap();
+    let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let writer = {
+        let (target, done) = (target.clone(), done.clone());
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            let mut committed = 0;
+            while !done.load(std::sync::atomic::Ordering::SeqCst) {
+                let options = SqliteConnectOptions::new()
+                    .filename(&target)
+                    .busy_timeout(Duration::ZERO);
+                if let Ok(mut conn) = SqliteConnection::connect_with(&options).await {
+                    let wrote = sqlx::query("INSERT INTO writes DEFAULT VALUES")
+                        .execute(&mut conn)
+                        .await
+                        .is_ok();
+                    let _ = conn.close().await;
+                    if wrote && !done.load(std::sync::atomic::Ordering::SeqCst) {
+                        committed += 1;
+                    }
+                }
+                tokio::time::sleep(Duration::from_millis(2)).await;
+            }
+            committed
+        })
+    };
+    let begin = std::time::Instant::now();
+    let copy = secure(&target, true).await;
+    let took = begin.elapsed();
+    done.store(true, std::sync::atomic::Ordering::SeqCst);
+    let committed: i64 = writer.await.unwrap();
+    let copy = match copy {
+        Ok(copy) => copy.unwrap(),
+        Err(error) => panic!("WRITERS refused after {took:?}: {error}"),
+    };
+    let mut kept = open(&copy.path).await;
+    let copied: i64 = sqlx::query_scalar("SELECT count(*) FROM writes")
+        .fetch_one(&mut kept)
+        .await
+        .unwrap();
+    kept.close().await.unwrap();
+    let _ = std::fs::remove_dir_all(&root);
+    eprintln!(
+        "WRITERS raw={} took={took:?} committed={committed} copied={copied}",
+        copy.raw
+    );
+    assert!(
+        committed - copied <= 1,
+        "WRITERS {committed} committed, {copied} in the copy"
+    );
+}
