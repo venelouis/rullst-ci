@@ -1,0 +1,1 @@
+cargo test -p rullst-orm --features strict-sqlite --test derive_with_imported_traits_test 2>&1 | tail -12; B=$(git log --format=%H --grep="prepare 13.1.0-rc.2 (#1154)" -1); git checkout -q $B -- rullst-orm-macros/src; cargo test -p rullst-orm --features strict-sqlite --test derive_with_imported_traits_test 2>&1 | grep -E "^error|test result" | sort | uniq -c | head
