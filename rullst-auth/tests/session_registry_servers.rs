@@ -11,6 +11,8 @@ mod cancelled_begin;
 #[path = "session_registry/contract.rs"]
 #[allow(dead_code)]
 mod contract;
+#[path = "session_registry/eviction.rs"]
+mod eviction;
 
 /// A sign-in, a purge or a schema preparation dropped at any point returns
 /// its connection outside a transaction.
@@ -186,6 +188,7 @@ async fn postgres_session_registry_contract() {
     assert_eq!(public_id, issued.reference().as_str());
     assert!(!issued.token().contains(&hash));
     assert_dropping_leaves_no_transaction(&pool, cancelled_begin::Server::Postgres).await;
+    eviction::postgres(&pool).await;
 
     assert_cascading_fk(
         &pool,
@@ -296,11 +299,24 @@ async fn postgres_least_privilege_role(owner: &sqlx::PgPool, url: &str) {
 #[tokio::test]
 #[ignore = "needs RULLST_SESSION_REGISTRY_MYSQL_URL (.github/check-auth-session-registry.py)"]
 async fn mysql_session_registry_contract() {
+    mysql_contract(&std::env::var("RULLST_SESSION_REGISTRY_MYSQL_URL").unwrap()).await;
+}
+
+/// MariaDB 11.8 refuses a row changed since a transaction's snapshot where
+/// MySQL waits or reports a deadlock.
+#[cfg(feature = "session-registry-mysql")]
+#[tokio::test]
+#[ignore = "needs RULLST_SESSION_REGISTRY_MARIADB_URL (.github/check-auth-session-registry.py)"]
+async fn mariadb_session_registry_contract() {
+    mysql_contract(&std::env::var("RULLST_SESSION_REGISTRY_MARIADB_URL").unwrap()).await;
+}
+
+#[cfg(feature = "session-registry-mysql")]
+async fn mysql_contract(url: &str) {
     use rullst_auth::session_registry::{MySqlSessionRegistry, NewSession, SessionRef};
-    let url = std::env::var("RULLST_SESSION_REGISTRY_MYSQL_URL").unwrap();
     let pool = sqlx::mysql::MySqlPoolOptions::new()
         .max_connections(4)
-        .connect(&url)
+        .connect(url)
         .await
         .unwrap();
     sqlx::query("DROP TABLE IF EXISTS rullst_auth_sessions")
@@ -336,7 +352,10 @@ async fn mysql_session_registry_contract() {
         registry.revoke_session(202, issued.reference()).await,
         Ok(true)
     );
-    concurrent_first_sign_ins(&url).await;
+    concurrent_first_sign_ins(url).await;
+    sign_ins_of_a_full_account(url).await;
+    refused_deletions(url).await;
+    eviction::mysql(&pool, url).await;
     assert_dropping_leaves_no_transaction(&pool, cancelled_begin::Server::MySql).await;
 
     assert_cascading_fk(
@@ -347,7 +366,7 @@ async fn mysql_session_registry_contract() {
         302,
     )
     .await;
-    mysql_least_privilege_user(&pool, &url).await;
+    mysql_least_privilege_user(&pool, url).await;
 }
 
 /// A user with only row privileges on the two tables: `assert_cascading_fk`
@@ -443,4 +462,109 @@ async fn concurrent_first_sign_ins(url: &str) {
         }
     }
     assert_eq!(failures, Vec::new(), "concurrent first sign-ins failed");
+}
+
+/// Sign-ins that start together (a double click) on an account that already
+/// has as many sessions as it may keep: each wants to evict the same one.
+#[cfg(feature = "session-registry-mysql")]
+async fn sign_ins_of_a_full_account(url: &str) {
+    use rullst_auth::session_registry::{MAX_SESSIONS_PER_USER, MySqlSessionRegistry, NewSession};
+    const USER: i32 = 204;
+    let pool = sqlx::mysql::MySqlPoolOptions::new()
+        .max_connections(16)
+        .connect(url)
+        .await
+        .unwrap();
+    let registry = MySqlSessionRegistry::connect(pool.clone()).await.unwrap();
+    let sign_in = || {
+        let registry = registry.clone();
+        async move {
+            registry
+                .create_session(&NewSession::new(USER, 0), contract::KEY, contract::NOW)
+                .await
+                .err()
+        }
+    };
+    for _ in 0..MAX_SESSIONS_PER_USER {
+        assert_eq!(sign_in().await, None);
+    }
+    for at_once in [2, 5, 16] {
+        let mut failures = Vec::new();
+        for _ in 0..50 {
+            let mut sign_ins = tokio::task::JoinSet::new();
+            for _ in 0..at_once {
+                sign_ins.spawn(sign_in());
+            }
+            while let Some(result) = sign_ins.join_next().await {
+                failures.extend(result.unwrap());
+            }
+        }
+        assert_eq!(failures, Vec::new(), "{at_once} sign-ins at once failed");
+    }
+    // Sign-ins at once can pass the limit; the next one alone restores it.
+    assert_eq!(sign_in().await, None);
+    let (stored,): (i64,) =
+        sqlx::query_as("SELECT COUNT(*) FROM rullst_auth_sessions WHERE user_id = ?")
+            .bind(USER)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(stored, i64::from(MAX_SESSIONS_PER_USER));
+    pool.close().await;
+}
+
+/// A trigger refuses the first DELETE of the connection as a deadlock does.
+#[cfg(feature = "session-registry-mysql")]
+async fn refused_deletions(url: &str) {
+    use rullst_auth::session_registry::{MySqlSessionRegistry, NewSession};
+    const USER: i32 = 206;
+    let pool = sqlx::mysql::MySqlPoolOptions::new()
+        .max_connections(1)
+        .connect(url)
+        .await
+        .unwrap();
+    let registry = MySqlSessionRegistry::connect(pool.clone()).await.unwrap();
+    // Whether a DELETE was refused since the last call.
+    let refused = async || {
+        let (refused,): (i64,) = sqlx::query_as("SELECT CAST(@refused IS NOT NULL AS SIGNED)")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        sqlx::raw_sql("SET @refused = NULL")
+            .execute(&pool)
+            .await
+            .unwrap();
+        refused == 1
+    };
+    let sign_in = async |now: u64| {
+        let session = NewSession::new(USER, 0);
+        registry.create_session(&session, contract::KEY, now).await
+    };
+    sign_in(contract::NOW).await.unwrap();
+    sqlx::raw_sql(
+        "CREATE TRIGGER refuse_first BEFORE DELETE ON rullst_auth_sessions FOR EACH ROW \
+         IF @refused IS NULL THEN SET @refused = 1; \
+         SIGNAL SQLSTATE '40001' SET MYSQL_ERRNO = 1213; END IF",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    // The first session has expired by then: this sign-in deletes it.
+    let later = contract::NOW + 400 * 86_400;
+    let issued = sign_in(later).await.unwrap();
+    assert!(refused().await);
+    sign_in(later).await.unwrap();
+    assert!(!refused().await, "the expired session was still stored");
+    let one = registry.revoke_session(USER, issued.reference()).await;
+    assert_eq!(one, Ok(true));
+    assert!(refused().await);
+    assert_eq!(registry.revoke_all_sessions(USER).await, Ok(1));
+    assert!(refused().await);
+
+    sqlx::raw_sql("DROP TRIGGER refuse_first")
+        .execute(&pool)
+        .await
+        .unwrap();
+    pool.close().await;
 }

@@ -3,6 +3,8 @@
 //! `mysql.rs`.
 
 use super::SessionRegistryError;
+use super::repeat::{Refusal, repeat};
+use sqlx::query::Query;
 use sqlx::{ColumnIndex, Database, Decode, Encode, Executor, IntoArguments, Pool, Type};
 use std::marker::PhantomData;
 
@@ -17,9 +19,8 @@ pub(crate) struct Statements {
     pub(crate) probe: &'static str,
     /// `user_id`, `now`: deletes the account's expired sessions.
     pub(crate) prune_user: &'static str,
-    /// `user_id`: the account's session count.
-    pub(crate) count_user: &'static str,
-    /// `user_id`, `limit`: the account's least recently used sessions.
+    /// `user_id`, `kept`: the account's sessions except the `kept` most
+    /// recently used.
     pub(crate) oldest_user: &'static str,
     /// `token_hash`, `public_id`, `user_id`, `created_at`, `last_seen_at`,
     /// `expires_at`, `browser`, `platform`.
@@ -194,6 +195,11 @@ pub(crate) trait Dialect: Database {
 
     fn rows_affected(result: &Self::QueryResult) -> u64;
 
+    /// Whether `error` asks to run the same statements again.
+    fn refusal(_: &sqlx::Error) -> Refusal {
+        Refusal::Other
+    }
+
     /// `error` as the builder of
     /// [`with_accounts_table`](super::SessionRegistry::with_accounts_table)
     /// reports it: [`SessionRegistryError::PermissionDenied`] when the role
@@ -240,7 +246,9 @@ where
         accounts: Option<(&str, &str)>,
         failed: fn(sqlx::Error) -> SessionRegistryError,
     ) -> Result<(), SessionRegistryError> {
-        let mut transaction = super::begin::begin(pool, None).await.map_err(unavailable)?;
+        let mut transaction = super::begin::begin(pool, None, None)
+            .await
+            .map_err(unavailable)?;
         for statement in statements {
             let creates_table = statement.starts_with("CREATE TABLE");
             sqlx::query::<DB>(sqlx::AssertSqlSafe(statement))
@@ -306,54 +314,90 @@ where
     /// (new accounts) would each hold it and then wait for the other's
     /// insert: a deadlock. Pruning first changes no result: no row inserted
     /// in between can have expired before `created_at`.
+    ///
+    /// Other concurrent sign-ins and revocations can still be refused as a
+    /// conflict; both steps are repeated then (see [`super::repeat`]).
     pub(crate) async fn insert(
         pool: &Pool<DB>,
         row: NewRow,
         per_user: u32,
     ) -> Result<(), SessionRegistryError> {
-        sqlx::query::<DB>(Self::SQL.prune_user)
-            .bind(row.user_id)
-            .bind(row.created_at)
-            .execute(pool)
-            .await
-            .map_err(unavailable)?;
-        let mut transaction = super::begin::begin(pool, Some(Self::SQL.begin))
-            .await
-            .map_err(unavailable)?;
-        let (count,): (i64,) = sqlx::query_as::<DB, (i64,)>(Self::SQL.count_user)
-            .bind(row.user_id)
-            .fetch_one(&mut *transaction)
-            .await
-            .map_err(unavailable)?;
-        // The sessions beyond `per_user - 1`, least recently used first; none
-        // below the limit (`LIMIT 0`; a negative SQLite limit means none).
-        let excess = (count - i64::from(per_user) + 1).max(0);
+        let prune = || {
+            sqlx::query::<DB>(Self::SQL.prune_user)
+                .bind(row.user_id)
+                .bind(row.created_at)
+        };
+        Self::execute(pool, prune).await?;
+        repeat(DB::refusal, |before| {
+            Self::insert_once(pool, before, &row, per_user)
+        })
+        .await
+        .map_err(unavailable)
+    }
+
+    /// One attempt of [`insert`](Self::insert)'s transaction.
+    async fn insert_once(
+        pool: &Pool<DB>,
+        before: Option<&'static str>,
+        row: &NewRow,
+        per_user: u32,
+    ) -> Result<(), sqlx::Error> {
+        let mut transaction = super::begin::begin(pool, before, Some(Self::SQL.begin)).await?;
+        match Self::insert_on(&mut transaction, row, per_user).await {
+            Ok(()) => transaction.commit().await,
+            Err(error) => {
+                transaction.rollback().await?;
+                Err(error)
+            }
+        }
+    }
+
+    /// The statements of [`insert`](Self::insert)'s transaction.
+    async fn insert_on(
+        connection: &mut <DB as Database>::Connection,
+        row: &NewRow,
+        per_user: u32,
+    ) -> Result<(), sqlx::Error> {
+        // One statement: at READ COMMITTED a count and a list read apart can
+        // disagree, and too many sessions would be evicted.
         let oldest: Vec<(String,)> = sqlx::query_as::<DB, (String,)>(Self::SQL.oldest_user)
             .bind(row.user_id)
-            .bind(excess)
-            .fetch_all(&mut *transaction)
-            .await
-            .map_err(unavailable)?;
+            .bind(i64::from(per_user) - 1)
+            .fetch_all(&mut *connection)
+            .await?;
         for (token_hash,) in oldest {
             sqlx::query::<DB>(Self::SQL.delete_hash)
                 .bind(token_hash)
-                .execute(&mut *transaction)
-                .await
-                .map_err(unavailable)?;
+                .execute(&mut *connection)
+                .await?;
         }
         sqlx::query::<DB>(Self::SQL.insert)
-            .bind(row.token_hash)
-            .bind(row.public_id)
+            .bind(row.token_hash.clone())
+            .bind(row.public_id.clone())
             .bind(row.user_id)
             .bind(row.created_at)
             .bind(row.last_seen_at)
             .bind(row.expires_at)
             .bind(row.browser.to_owned())
             .bind(row.platform.to_owned())
-            .execute(&mut *transaction)
-            .await
-            .map_err(unavailable)?;
-        transaction.commit().await.map_err(unavailable)
+            .execute(connection)
+            .await?;
+        Ok(())
+    }
+
+    /// Runs one statement that commits by itself, again after a conflict;
+    /// returns how many rows it changed.
+    async fn execute<'q>(
+        pool: &Pool<DB>,
+        query: impl Fn() -> Query<'q, DB, <DB as Database>::Arguments>,
+    ) -> Result<u64, SessionRegistryError> {
+        repeat(DB::refusal, |_| {
+            let query = query();
+            async move { query.execute(pool).await }
+        })
+        .await
+        .map(|result| DB::rows_affected(&result))
+        .map_err(unavailable)
     }
 
     pub(crate) async fn find(
@@ -388,13 +432,14 @@ where
         user_id: i32,
         text: Option<&str>,
     ) -> Result<u64, SessionRegistryError> {
-        let query = sqlx::query::<DB>(statement).bind(user_id);
-        let query = match text {
-            Some(text) => query.bind(text.to_owned()),
-            None => query,
+        let query = || {
+            let query = sqlx::query::<DB>(statement).bind(user_id);
+            match text {
+                Some(text) => query.bind(text.to_owned()),
+                None => query,
+            }
         };
-        let result = query.execute(pool).await.map_err(unavailable)?;
-        Ok(DB::rows_affected(&result))
+        Self::execute(pool, query).await
     }
 
     pub(crate) async fn delete_token(
@@ -449,7 +494,7 @@ where
         now: i64,
         limit: u32,
     ) -> Result<u64, SessionRegistryError> {
-        let mut transaction = super::begin::begin(pool, Some(Self::SQL.begin))
+        let mut transaction = super::begin::begin(pool, None, Some(Self::SQL.begin))
             .await
             .map_err(unavailable)?;
         let expired: Vec<(String,)> = sqlx::query_as::<DB, (String,)>(Self::SQL.expired)
