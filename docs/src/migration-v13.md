@@ -3284,7 +3284,7 @@ every later turn of that conversation fails with
   and the comments that `make:controller --api` and the API starter generate
   say that a write route outside `machine_endpoints()` needs its own
   authentication.
-- Docker images written by `cargo rullst new --docker` use Rust 1.100.1; the
+- Docker images written by `cargo rullst new --docker` use Rust 1.101.0; the
   Rust 1.96 minimum is unchanged.
 - `cargo rullst upgrade` reports, for review, the 13.0 code and settings
   listed in this section that still build: an audit step that ignores
