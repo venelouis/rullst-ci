@@ -113,8 +113,7 @@ impl WorkQueue {
         drop(state);
         let thread = std::thread::Builder::new().name(self.thread_name.to_string());
         if thread.spawn(|| self.work_off()).is_err() {
-            // Late is better than not at all.
-            self.work_off();
+            self.work_off_until(turn);
         }
         turn
     }
@@ -123,6 +122,21 @@ impl WorkQueue {
     fn work_off(&self) {
         while let Some(work) = self.take() {
             // The caller of work that panics loses its reply.
+            let _ = catch_unwind(AssertUnwindSafe(work));
+        }
+    }
+
+    /// The part of a caller whose thread did not start: until its own work was
+    /// taken and another thread is there for the rest, or none waits.
+    fn work_off_until(&self, turn: Turn) {
+        loop {
+            let mut state = self.lock();
+            if state.threads > 1 && state.position(turn).is_err() {
+                state.threads -= 1;
+                return;
+            }
+            drop(state);
+            let Some(work) = self.take() else { return };
             let _ = catch_unwind(AssertUnwindSafe(work));
         }
     }
