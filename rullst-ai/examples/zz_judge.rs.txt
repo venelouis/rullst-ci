@@ -1,0 +1,16 @@
+use rullst::ai::AiGuardrails;
+use std::time::Instant;
+fn slow(bytes: usize) -> String {
+    let head = format!("\u{200d}\u{1}{}", "![a ".repeat(63));
+    format!("{head}{}\n\n[l]: /x\n\n- a\n> q\n\nz\n", "[a]:\"t\"\n".repeat((bytes - 300) / 8))
+}
+fn main() {
+    let l = std::env::args().nth(1).unwrap();
+    let prose = "The quick brown fox isn't in a hurry; it reads the release notes, then writes a summary. ".repeat(800);
+    for (n, t, k) in [("slow 64 KB", slow(65536), 30), ("prose 64 KB", prose[..65536].to_string(), 200), ("prose 3 KB", prose[..3000].to_string(), 4000), ("prose 60 B", prose[..60].to_string(), 100000)] {
+        let mut v = vec![];
+        for _ in 0..k { let s = Instant::now(); let _ = std::hint::black_box(AiGuardrails::prepare(std::hint::black_box(&t))); v.push(s.elapsed()); }
+        v.sort();
+        println!("judge {l:5} {n:12} min {:9.2?} p50 {:9.2?}", v[0], v[k / 2]);
+    }
+}
