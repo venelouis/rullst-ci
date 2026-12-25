@@ -1,0 +1,11 @@
+[package]
+name = "zzq"
+version = "0.0.0"
+edition = "2024"
+[workspace]
+[features]
+loom = ["dep:loom"]
+shuttle = ["dep:shuttle"]
+[dependencies]
+loom = { version = "0.7", features = ["futures"], optional = true }
+shuttle = { version = "0.8", optional = true }
