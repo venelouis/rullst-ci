@@ -471,13 +471,13 @@ secret_sdk = { git = "https://token@example.com/private.git", version = "1.0" }
     #[test]
     fn json_report_schema_and_browser_command_are_safe() {
         let report = BugReport::from_sources(
-            Some("rustc 1.100.1".to_string()),
+            Some("rustc 1.101.0".to_string()),
             Some("[dependencies]\nrullst = \"13.1.0\"\n"),
             Some("[[package]]\nname = \"rullst\"\nversion = \"13.1.0\"\n"),
         );
         let json = serde_json::to_value(&report).unwrap();
         assert_eq!(json["schema_version"], SCHEMA_VERSION);
-        assert_eq!(json["rustc"], "rustc 1.100.1");
+        assert_eq!(json["rustc"], "rustc 1.101.0");
         assert_eq!(json["rullst_versions"][0], "rullst 13.1.0");
         assert_eq!(json["crates_and_features"][0], "rullst = \"13.1.0\"");
 
