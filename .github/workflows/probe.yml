@@ -1,0 +1,35 @@
+name: probe release line
+on:
+  push:
+    branches: [probe/release-line]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rm -r .github && mkdir -p .github/workflows && cp recipes/* .github/workflows/ && bash bin/check.sh && bash tests/lab.sh
+      - run: |
+          for r in one two; do podman build -q --build-arg RELEASE=$r -t localhost/app:$r -f Containerfile .; done
+          printf 'FROM localhost/app:one\nENTRYPOINT ["/bin/false"]\n' | podman build -q -t localhost/app:bad -
+          podman images
+          export IMAGE=localhost/app
+          d() { podman image inspect --format '{{.Digest}}' localhost/app:$1; }
+          bash bin/promote.sh "$(d one)" staging
+          bash bin/promote.sh "$(d one)" production
+          curl -fsS localhost:8080/release; echo
+          bash bin/promote.sh "$(d two)" staging
+          bash bin/promote.sh "$(d two)" production
+          test "$(curl -fsS localhost:8080/release)" = two
+          bash bin/promote.sh "$(d bad)" staging && exit 1 || echo "staging refused: $?"
+          d bad > state/staging
+          bash bin/promote.sh "$(d bad)" production && exit 1 || echo "production refused: $?"
+          test "$(curl -fsS localhost:8080/release)" = two
+      - name: The image recipe's own build line, without sending
+        run: |
+          docker buildx build --load --file Containerfile --build-arg RELEASE=v1 --tag probe:v1 --metadata-file built.json .
+          jq -r '."containerimage.digest"' built.json

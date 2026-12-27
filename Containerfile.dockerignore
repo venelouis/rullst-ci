@@ -1,0 +1,5 @@
+# Everything stays out, except what the recipe copies.
+*
+!Cargo.toml
+!Cargo.lock
+!src
