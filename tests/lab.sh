@@ -38,7 +38,9 @@ same "$(call=code book 6 2 '' 12:00 13:00)" 23514 "a booking without a name"
 # Two people at the same moment.
 for request in 7 8; do call=code book $request 1 rui 15:00 16:00 > "$lab/$request" & done
 wait
-same "$(sort "$lab/7" "$lab/8" | tr '\n' ' ')" "23P01 none " "at the same moment, only one gets the room"
+# The other hears "taken" (23P01), or 40P01 when each was waiting for the other: then it asks again.
+same "$(sort "$lab/7" "$lab/8" | sed 's/40P01/23P01/' | tr '\n' ' ')" "23P01 none " "at the same moment, only one gets the room"
+same "$(sql <<< "SELECT count(*) FROM booking WHERE who = 'rui';")" 1 "and there is a single booking"
 for person in {1..8}; do sql --set=workshop=1 < queries/take_place.sql > "$lab/place$person" & done
 wait
 same "$(cat "$lab"/place* | sort | tr '\n' ' ')" "0 1 2 " "eight people, three places: three get in"

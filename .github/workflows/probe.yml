@@ -14,5 +14,5 @@ jobs:
           persist-credentials: false
       - run: |
           ls -d /usr/lib/postgresql/*/bin; bash tests/lab.sh; ls -d /tmp/room.* 2>/dev/null || echo "nothing left"
-          for i in 1 2 3; do bash tests/lab.sh | tail -1; done
+          for i in 1 2 3 4 5 6 7 8 9 10 11 12; do bash tests/lab.sh | tail -1; done
           sudo rm -r /usr/lib/postgresql; bash tests/lab.sh | tail -3
