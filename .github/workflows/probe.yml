@@ -1,0 +1,18 @@
+name: probe room booking
+on:
+  push:
+    branches: [probe/room-booking]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: |
+          ls -d /usr/lib/postgresql/*/bin; bash tests/lab.sh; ls -d /tmp/room.* 2>/dev/null || echo "nothing left"
+          for i in 1 2 3; do bash tests/lab.sh | tail -1; done
+          sudo rm -r /usr/lib/postgresql; bash tests/lab.sh | tail -3
